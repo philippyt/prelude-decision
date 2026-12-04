@@ -54,6 +54,7 @@ class DecisionModel(nn.Module):
         self.base_model = base_model
         self.option_isolation = option_isolation
         self.device = torch.device(device)
+        self._lm_dtype = dtype
         if tok is None:
             tok = load_tokenizer(base_model, revision=revision)
         self.pad_id = pad_id(tok)
@@ -97,7 +98,7 @@ class DecisionModel(nn.Module):
 
     @property
     def dtype(self) -> torch.dtype:
-        return next(self.lm.parameters()).dtype
+        return self._lm_dtype
 
     def encode(self, tok: Any, rec: dict[str, Any], **kw: Any) -> dict[str, Any]:
         kw.setdefault("option_isolation", self.option_isolation)
