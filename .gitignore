@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+runs/
+artifacts/
+.venv/
+*.safetensors
+*.pt
+*.bin
