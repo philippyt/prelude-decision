@@ -74,7 +74,7 @@ def test_prefix_cache_matches_packed_and_evidence() -> None:
     assert len(res_plain["evidence"][0]) >= 1
 
 
-def test_quantized_linear_and_inplace_replace() -> None:
+def test_quantized_linear_and_inplace_replace(tmp_path) -> None:
     lin = torch.nn.Linear(64, 32, bias=False)
     x = torch.randn(4, 64)
     y_ref = lin(x)
@@ -83,9 +83,58 @@ def test_quantized_linear_and_inplace_replace() -> None:
     assert (fp8(x) - y_ref).abs().mean().item() < 0.05
     assert (w4(x) - y_ref).abs().mean().item() < 0.15
 
-    model, _ = _tiny_model()
-    replaced = quantize_backbone_inplace(model.lm, scheme="w4a16", group_size=32, quantize_attn=False)
+    model, tok = _tiny_model()
+    rec = {"state": "Arbeidstaker er permittert fra mars.", "questions": [{"instr": "Permittert?", "options": ["nei", "ja"], "label": 1}]}
+    enc = model.encode(tok, rec)
+    p_ref = model.predict(enc, calibration_mode="raw")["probs"][0]
+    replaced = quantize_backbone_inplace(model.lm, scheme="fp8", quantize_attn=False)
     assert replaced == 6
+    p_fp8 = model.predict(enc, calibration_mode="raw")["probs"][0]
+    assert max(abs(a - b) for a, b in zip(p_ref, p_fp8)) < 0.05
+
+    from prelude_decision.quant import load_quantized_checkpoint, save_quantized_checkpoint
+
+    qdir = tmp_path / "qfp8"
+    model.lm.config.save_pretrained(str(qdir / "backbone_config"))
+    save_file_path = qdir / "quant_backbone.safetensors"
+    from safetensors.torch import save_file
+
+    save_file({k: v.detach().cpu() for k, v in model.lm.state_dict().items()}, str(save_file_path))
+    torch.save(
+        {
+            "state_dict": model.head.state_dict(),
+            "hidden_size": model.head.hidden_size,
+            "pointer_dim": model.head.pointer_dim,
+            "static_temperature": 1.0,
+            "dynamic_enabled": False,
+            "t_min": 0.25,
+            "t_max": 4.0,
+        },
+        qdir / "head.pt",
+    )
+    import json
+
+    (qdir / "meta.json").write_text(
+        json.dumps({"base_model": "tiny", "quant_scheme": "fp8", "group_size": 64, "quantize_attn": False, "option_isolation": True}),
+        encoding="utf-8",
+    )
+    from transformers import AutoConfig, AutoModel
+
+    cfg = AutoConfig.from_pretrained(str(qdir / "backbone_config"))
+    with torch.device("meta"):
+        b2 = AutoModel.from_config(cfg, dtype=torch.float32)
+    for name, mod in list(b2.named_modules()):
+        if isinstance(mod, torch.nn.Linear) and "self_attn" not in name:
+            parts = name.rsplit(".", 1)
+            parent = b2.get_submodule(parts[0]) if len(parts) == 2 else b2
+            setattr(parent, parts[-1], FP8Linear(mod.in_features, mod.out_features, has_bias=mod.bias is not None))
+    b2 = b2.to_empty(device="cpu")
+    from safetensors.torch import load_file
+
+    b2.load_state_dict(load_file(str(save_file_path), device="cpu"), strict=True)
+    b2.rotary_emb = type(b2.rotary_emb)(config=cfg)
+    assert torch.isfinite(b2.rotary_emb.inv_freq).all()
+    assert torch.allclose(b2.rotary_emb.inv_freq, model.lm.rotary_emb.inv_freq)
 
 
 def test_checkpoint_roundtrip(tmp_path) -> None:

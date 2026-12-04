@@ -262,6 +262,8 @@ def load_quantized_checkpoint(
     backbone = backbone.to_empty(device="cpu")
     sd = load_file(str(ckpt / "quant_backbone.safetensors"), device="cpu")
     backbone.load_state_dict(sd, strict=True)
+    if hasattr(backbone, "rotary_emb"):
+        backbone.rotary_emb = type(backbone.rotary_emb)(config=cfg)
     head_payload = torch.load(ckpt / "head.pt", map_location="cpu", weights_only=True)
     model = DecisionModel(
         base_model=meta.get("base_model", DEFAULT_BASE_MODEL),
