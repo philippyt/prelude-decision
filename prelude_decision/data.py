@@ -349,6 +349,35 @@ def _load_xnli(lang: str, limit: int, rng: random.Random) -> list[dict[str, Any]
     return out
 
 
+def _load_mnli(limit: int, rng: random.Random) -> list[dict[str, Any]]:
+    rows = _sample_stream("nyu-mll/multi_nli", None, "train", limit * 2)
+    rng.shuffle(rows)
+    opts = ["Entailment (supported by the text)", "Neutral (not determined)", "Contradiction (conflicts with the text)"]
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(rows):
+        if len(out) >= limit:
+            break
+        prem = str(r.get("premise", "")).strip()
+        hyp = str(r.get("hypothesis", "")).strip()
+        lab = r.get("label")
+        if not prem or not hyp or lab not in (0, 1, 2):
+            continue
+        out.append(
+            _make_record(
+                f"mnli_{i}",
+                prem,
+                f"Determine the logical relation between the document and this hypothesis:\n{hyp}",
+                opts,
+                int(lab),
+                "multi_nli",
+                "nli",
+                "en",
+                qtype="choice",
+            )
+        )
+    return out
+
+
 def _load_pawsx(lang: str, limit: int, rng: random.Random) -> list[dict[str, Any]]:
     rows = _sample_stream("google-research-datasets/paws-x", lang, "train", limit * 2)
     rng.shuffle(rows)
@@ -593,7 +622,7 @@ def build_training_corpus(
         ("xnli_de", lambda: _load_xnli("de", small, rng)),
         ("xnli_fr", lambda: _load_xnli("fr", small, rng)),
         ("xnli_es", lambda: _load_xnli("es", small, rng)),
-        ("xnli_en", lambda: _load_xnli("en", total, rng)),
+        ("multi_nli", lambda: _load_mnli(total, rng)),
         ("pawsx_de", lambda: _load_pawsx("de", small, rng)),
         ("pawsx_fr", lambda: _load_pawsx("fr", small, rng)),
         ("banking77", lambda: _load_banking77(total, rng)),
