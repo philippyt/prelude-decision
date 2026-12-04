@@ -70,10 +70,21 @@ def fit_dynamic_temperature_head(
     head = copy.deepcopy(temp_head).to(device=dev, dtype=torch.float32)
     head.train()
     h = h_decides.to(device=dev, dtype=torch.float32)
-    raw_tensors = [torch.tensor(r["raw_logits"], dtype=torch.float32, device=dev) for r in rows]
+    k_max = max(len(r["raw_logits"]) for r in rows)
+    n = len(rows)
+    padded_z = torch.full((n, k_max), -1e9, dtype=torch.float32, device=dev)
+    valid_mask = torch.zeros((n, k_max), dtype=torch.float32, device=dev)
+    stats_list: list[torch.Tensor] = []
+    for i, r in enumerate(rows):
+        zi = torch.tensor(r["raw_logits"], dtype=torch.float32, device=dev)
+        k = zi.shape[0]
+        padded_z[i, :k] = zi
+        valid_mask[i, :k] = 1.0
+        stats_list.append(DynamicTemperatureHead.logit_stats(zi))
     labels = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long, device=dev)
+    oh_all = F.one_hot(labels, k_max).to(torch.float32)
     weights = _group_weights(rows, key="task_group").to(dev)
-    stats_all = torch.stack([DynamicTemperatureHead.logit_stats(z) for z in raw_tensors], dim=0)
+    stats_all = torch.stack(stats_list, dim=0)
     opt = torch.optim.AdamW(head.parameters(), lr=lr, weight_decay=weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=lr * 0.05)
     target_t = torch.tensor(float(init_temp), dtype=torch.float32, device=dev)
@@ -83,18 +94,13 @@ def fit_dynamic_temperature_head(
         x = torch.cat([feat, stats_all], dim=-1)
         sig = torch.sigmoid(head.mlp(x).squeeze(-1))
         temps = head.t_min + (head.t_max - head.t_min) * sig
-        nll_sum = h.new_zeros(())
-        brier_sum = h.new_zeros(())
-        for i, z in enumerate(raw_tensors):
-            scaled = z / temps[i]
-            nll_i = F.cross_entropy(scaled[None], labels[i : i + 1])
-            p = F.softmax(scaled, dim=-1)
-            oh = F.one_hot(labels[i], len(z)).to(p.dtype)
-            brier_i = (p - oh).square().sum()
-            nll_sum = nll_sum + weights[i] * nll_i
-            brier_sum = brier_sum + weights[i] * brier_i
+        scaled = padded_z / temps.unsqueeze(-1)
+        scaled = scaled.masked_fill(valid_mask == 0, -1e9)
+        nll_vec = F.cross_entropy(scaled, labels, reduction="none")
+        probs = F.softmax(scaled, dim=-1)
+        brier_vec = ((probs - oh_all).square() * valid_mask).sum(dim=-1)
         reg = (temps.log() - target_t.log()).square().mean()
-        loss = (nll_sum / len(rows)) + brier_weight * (brier_sum / len(rows)) + reg_weight * reg
+        loss = (weights * nll_vec).mean() + brier_weight * (weights * brier_vec).mean() + reg_weight * reg
         loss.backward()
         torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
         opt.step()
