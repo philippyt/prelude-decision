@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import torch
+from peft import PeftModel
+from transformers import AutoModel
+
+from .model import DEFAULT_BASE_MODEL, DecisionModel, load_tokenizer
+
+
+def save_checkpoint(
+    model: DecisionModel,
+    out_dir: str | Path,
+    extra_meta: dict[str, Any] | None = None,
+) -> Path:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    if hasattr(model.lm, "save_pretrained"):
+        model.lm.save_pretrained(str(out / "adapter"))
+    head_payload = {
+        "state_dict": model.head.state_dict(),
+        "hidden_size": model.head.hidden_size,
+        "pointer_dim": model.head.pointer_dim,
+        "static_temperature": float(model.head.static_temperature),
+        "dynamic_enabled": bool(model.head.dynamic_enabled),
+        "t_min": float(model.head.temp_head.t_min),
+        "t_max": float(model.head.temp_head.t_max),
+    }
+    torch.save(head_payload, out / "head.pt")
+    meta = {
+        "base_model": model.base_model,
+        "option_isolation": bool(model.option_isolation),
+        "pointer_dim": int(model.head.pointer_dim),
+        "num_hidden_layers": int(model.lm.config.num_hidden_layers),
+        "static_temperature": float(model.head.static_temperature),
+        "dynamic_enabled": bool(model.head.dynamic_enabled),
+    }
+    if extra_meta:
+        meta.update(extra_meta)
+    (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return out
+
+
+def save_merged_backbone(model: DecisionModel, tok: Any, out_dir: str | Path) -> Path:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    model.merge_lora()
+    model.lm.save_pretrained(str(out / "backbone"), safe_serialization=True)
+    tok.save_pretrained(str(out / "backbone"))
+    head_payload = {
+        "state_dict": model.head.state_dict(),
+        "hidden_size": model.head.hidden_size,
+        "pointer_dim": model.head.pointer_dim,
+        "static_temperature": float(model.head.static_temperature),
+        "dynamic_enabled": bool(model.head.dynamic_enabled),
+        "t_min": float(model.head.temp_head.t_min),
+        "t_max": float(model.head.temp_head.t_max),
+    }
+    torch.save(head_payload, out / "head.pt")
+    meta = {
+        "base_model": model.base_model,
+        "merged_backbone": True,
+        "option_isolation": bool(model.option_isolation),
+        "pointer_dim": int(model.head.pointer_dim),
+        "num_hidden_layers": int(model.lm.config.num_hidden_layers),
+        "static_temperature": float(model.head.static_temperature),
+        "dynamic_enabled": bool(model.head.dynamic_enabled),
+    }
+    (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return out
+
+
+def load_checkpoint(
+    ckpt_dir: str | Path,
+    device: str | torch.device = "cuda",
+    dtype: torch.dtype = torch.bfloat16,
+    max_layers: int | None = None,
+) -> tuple[DecisionModel, Any, dict[str, Any]]:
+    ckpt = Path(ckpt_dir)
+    meta = json.loads((ckpt / "meta.json").read_text(encoding="utf-8"))
+    base_model = meta.get("base_model", DEFAULT_BASE_MODEL)
+    head_payload = torch.load(ckpt / "head.pt", map_location="cpu", weights_only=True)
+    backbone_dir = ckpt / "backbone"
+    adapter_dir = ckpt / "adapter"
+    attn = "sdpa" if str(device).startswith("cuda") else "eager"
+    if backbone_dir.exists():
+        tok = load_tokenizer(str(backbone_dir))
+        backbone = AutoModel.from_pretrained(str(backbone_dir), dtype=dtype, attn_implementation=attn)
+        model = DecisionModel(
+            base_model=base_model,
+            tok=tok,
+            device=device,
+            lora_r=None,
+            pointer_dim=int(head_payload["pointer_dim"]),
+            option_isolation=bool(meta.get("option_isolation", True)),
+            dtype=dtype,
+            max_layers=max_layers,
+            backbone_override=backbone,
+        )
+    else:
+        tok = load_tokenizer(base_model)
+        base = AutoModel.from_pretrained(base_model, dtype=dtype, attn_implementation=attn)
+        if max_layers is not None and hasattr(base, "layers"):
+            base.layers = torch.nn.ModuleList(list(base.layers)[:max_layers])
+            base.config.num_hidden_layers = max_layers
+        lm = PeftModel.from_pretrained(base, str(adapter_dir))
+        model = DecisionModel(
+            base_model=base_model,
+            tok=tok,
+            device=device,
+            lora_r=None,
+            pointer_dim=int(head_payload["pointer_dim"]),
+            option_isolation=bool(meta.get("option_isolation", True)),
+            dtype=dtype,
+            backbone_override=lm,
+        )
+    model.head.load_state_dict(head_payload["state_dict"])
+    model.head.static_temperature = float(head_payload.get("static_temperature", 1.0))
+    model.head.dynamic_enabled = bool(head_payload.get("dynamic_enabled", False))
+    model.head.to(device=model.device, dtype=torch.float32)
+    model.eval()
+    return model, tok, meta
