@@ -9,7 +9,6 @@ requires-python = ">=3.11"
 dependencies = [
     "torch>=2.5",
     "transformers>=5.0",
-    "peft>=0.14",
     "safetensors>=0.4",
     "sentencepiece>=0.2",
     "protobuf>=4.25",

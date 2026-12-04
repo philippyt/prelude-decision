@@ -90,8 +90,23 @@ def test_quantized_linear_and_inplace_replace() -> None:
 
 def test_checkpoint_roundtrip(tmp_path) -> None:
     model, tok = _tiny_model()
+    from prelude_decision.lora import apply_lora, load_adapter, merge_lora_inplace, save_adapter
+
+    apply_lora(model.lm, r=4, alpha=8, dropout=0.0, target_suffixes=["q_proj", "v_proj", "down_proj"], trainable_token_ids=model.control_ids)
+    for p in model.trainable_parameters():
+        if p.ndim == 2:
+            torch.nn.init.normal_(p, std=0.02)
+    model.lora_meta = {"r": 4, "alpha": 8, "dropout": 0.0, "target_suffixes": ["q_proj", "v_proj", "down_proj"], "trainable_token_ids": model.control_ids}
     model.head.static_temperature = 1.42
     model.head.dynamic_enabled = True
     save_checkpoint(model, tmp_path / "ckpt")
+    assert (tmp_path / "ckpt" / "adapter.safetensors").exists()
     assert (tmp_path / "ckpt" / "head.pt").exists()
     assert (tmp_path / "ckpt" / "meta.json").exists()
+
+    rec = {"state": "Test", "questions": [{"instr": "Q", "options": ["a", "b"], "label": 0}]}
+    enc = model.encode(tok, rec)
+    p_before = model.predict(enc, calibration_mode="raw")["probs"][0]
+    model.merge_lora()
+    p_after = model.predict(enc, calibration_mode="raw")["probs"][0]
+    assert max(abs(a - b) for a, b in zip(p_before, p_after)) < 1e-4

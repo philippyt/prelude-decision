@@ -122,6 +122,8 @@ def train(args: argparse.Namespace) -> Path:
     )
     if args.gradient_checkpointing and hasattr(model.lm, "gradient_checkpointing_enable"):
         model.lm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        if hasattr(model.lm, "enable_input_require_grads"):
+            model.lm.enable_input_require_grads()
 
     head_params = list(model.head.parameters())
     head_ids = {id(p) for p in head_params}

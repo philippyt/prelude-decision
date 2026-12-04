@@ -21,6 +21,7 @@ from .encoder import (
     rows_of,
 )
 from .head import DecisionHead
+from .lora import apply_lora, merge_lora_inplace
 
 DEFAULT_BASE_MODEL = "openeurollm/prelude-base"
 
@@ -70,26 +71,21 @@ class DecisionModel(nn.Module):
         if max_layers is not None and hasattr(self.lm, "layers"):
             self.lm.layers = nn.ModuleList(list(self.lm.layers)[:max_layers])
             self.lm.config.num_hidden_layers = max_layers
+        self.lora_meta: dict[str, Any] | None = None
         if lora_r is not None and lora_r > 0:
-            from peft import LoraConfig, get_peft_model
-
             target_map = {
                 "all": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
                 "attn": ["q_proj", "k_proj", "v_proj", "o_proj"],
                 "mlp": ["gate_proj", "up_proj", "down_proj"],
             }
-            extra: dict[str, Any] = {}
-            if train_control_embeddings:
-                extra["trainable_token_indices"] = {"embed_tokens": self.control_ids}
-            cfg = LoraConfig(
-                task_type="FEATURE_EXTRACTION",
+            self.lora_meta = apply_lora(
+                self.lm,
                 r=lora_r,
-                lora_alpha=lora_alpha if lora_alpha is not None else 2 * lora_r,
-                lora_dropout=lora_dropout,
-                target_modules=target_map[lora_targets],
-                **extra,
+                alpha=lora_alpha if lora_alpha is not None else 2 * lora_r,
+                dropout=lora_dropout,
+                target_suffixes=target_map[lora_targets],
+                trainable_token_ids=self.control_ids if train_control_embeddings else None,
             )
-            self.lm = get_peft_model(self.lm, cfg)
         hidden_size = int(self.lm.config.hidden_size)
         self.head = DecisionHead(
             hidden_size=hidden_size,
@@ -398,5 +394,5 @@ class DecisionModel(nn.Module):
         return [p for p in self.parameters() if p.requires_grad]
 
     def merge_lora(self) -> None:
-        if hasattr(self.lm, "merge_and_unload"):
-            self.lm = self.lm.merge_and_unload()
+        merge_lora_inplace(self.lm)
+        self.lora_meta = None
