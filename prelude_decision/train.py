@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+
+from .calibration import cross_validated_calibration_study
+from .checkpoint import save_checkpoint
+from .data import augment_record, build_training_corpus
+from .encoder import MAX_BRANCH, MAX_PACKED, MAX_STATE, fits
+from .metrics import summarize_rows
+from .model import DEFAULT_BASE_MODEL, DecisionModel, load_tokenizer
+
+
+def question_loss(
+    logits: torch.Tensor,
+    q: dict[str, Any],
+    brier_weight: float = 0.25,
+    ordinal_weight: float = 0.25,
+) -> torch.Tensor:
+    y = torch.tensor([int(q["label"])], dtype=torch.long, device=logits.device)
+    loss = F.cross_entropy(logits[None], y)
+    probs = F.softmax(logits, dim=-1)
+    if brier_weight > 0:
+        oh = F.one_hot(y[0], len(logits)).to(probs.dtype)
+        loss = loss + brier_weight * (probs - oh).square().sum()
+    if q.get("qtype") == "score" and ordinal_weight > 0 and len(logits) > 1:
+        obs_cdf = (torch.arange(len(logits) - 1, device=logits.device) >= y[0]).to(probs.dtype)
+        loss = loss + ordinal_weight * (probs.cumsum(dim=-1)[:-1] - obs_cdf).square().mean()
+    return loss
+
+
+@torch.no_grad()
+def evaluate_split(
+    model: DecisionModel,
+    tok: Any,
+    records: list[dict[str, Any]],
+    max_state: int = MAX_STATE,
+    max_branch: int = MAX_BRANCH,
+    collect_hidden: bool = False,
+) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
+    model.eval()
+    rows: list[dict[str, Any]] = []
+    h_list: list[torch.Tensor] = []
+    for idx, rec in enumerate(records):
+        enc = model.encode(tok, rec, max_state=max_state, max_branch=max_branch, strict=False)
+        hs = model.hidden_batch([enc])[0, : len(enc["ids"])]
+        for q_idx, (q, d, oi) in enumerate(zip(rec["questions"], enc["decide_idx"], enc["opt_idx"])):
+            hd = hs[d]
+            ho = hs[torch.tensor(oi, dtype=torch.long, device=model.device)]
+            raw_z = model.head.raw_logits(hd, ho)
+            probs = F.softmax(raw_z, dim=-1).cpu().tolist()
+            rows.append(
+                {
+                    "record_id": rec.get("id", f"rec_{idx}"),
+                    "question_idx": q_idx,
+                    "source": rec.get("source", "unknown"),
+                    "task_group": rec.get("task_group", "unknown"),
+                    "lang": rec.get("lang", "unknown"),
+                    "qtype": q.get("qtype", "choice"),
+                    "label": int(q["label"]),
+                    "raw_logits": raw_z.cpu().tolist(),
+                    "probs": probs,
+                }
+            )
+            if collect_hidden:
+                h_list.append(hd.detach().cpu())
+    h_cat = torch.stack(h_list, dim=0) if (collect_hidden and h_list) else None
+    return rows, h_cat
+
+
+def train(args: argparse.Namespace) -> Path:
+    rng = random.Random(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "train_log.jsonl"
+
+    tok = load_tokenizer(args.base_model)
+    train_recs, val_recs = build_training_corpus(
+        n_per_source=args.n_per_source,
+        val_per_source=args.val_per_source,
+        seed=args.seed,
+    )
+    train_recs = [
+        r for r in train_recs
+        if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
+    ]
+    val_recs = [
+        r for r in val_recs
+        if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
+    ]
+    print(f"corpus ready: train={len(train_recs)} val={len(val_recs)}", flush=True)
+
+    dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
+    model = DecisionModel(
+        base_model=args.base_model,
+        tok=tok,
+        device=args.device,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=args.lora_dropout,
+        lora_targets=args.lora_targets,
+        train_control_embeddings=True,
+        pointer_dim=args.pointer_dim,
+        option_isolation=not args.no_option_isolation,
+        dtype=dtype,
+    )
+    if args.gradient_checkpointing and hasattr(model.lm, "gradient_checkpointing_enable"):
+        model.lm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+
+    head_params = list(model.head.parameters())
+    head_ids = {id(p) for p in head_params}
+    lora_params = [p for p in model.trainable_parameters() if id(p) not in head_ids]
+    opt = torch.optim.AdamW(
+        [
+            {"params": lora_params, "lr": args.lr, "weight_decay": args.weight_decay},
+            {"params": head_params, "lr": args.head_lr, "weight_decay": args.weight_decay},
+        ]
+    )
+
+    steps_per_epoch = math.ceil(len(train_recs) / (args.batch_size * args.grad_accum))
+    total_steps = max(1, steps_per_epoch * args.epochs)
+    warmup_steps = max(1, int(total_steps * args.warmup_ratio))
+
+    def lr_lambda(step: int) -> float:
+        if step < warmup_steps:
+            return float(step + 1) / float(warmup_steps)
+        prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
+
+    best_score = float("inf")
+    best_dir = out_dir / "best"
+    global_step = 0
+    t_start = time.perf_counter()
+
+    for epoch in range(args.epochs):
+        order = list(train_recs)
+        rng.shuffle(order)
+        if args.length_sort:
+            chunk = args.batch_size * args.grad_accum * 8
+            sorted_order: list[dict[str, Any]] = []
+            for s in range(0, len(order), chunk):
+                part = order[s : s + chunk]
+                part.sort(key=lambda r: len(r["state"]))
+                sorted_order.extend(part)
+            order = sorted_order
+
+        model.train()
+        opt.zero_grad(set_to_none=True)
+        accum_loss = 0.0
+        accum_count = 0
+        n_batches = math.ceil(len(order) / args.batch_size)
+
+        for mb in range(n_batches):
+            batch_recs = order[mb * args.batch_size : (mb + 1) * args.batch_size]
+            aug_recs = [
+                augment_record(
+                    r,
+                    rng,
+                    p_nota=args.p_nota,
+                    p_inject=args.p_inject,
+                    shuffle_options=True,
+                )
+                for r in batch_recs
+            ]
+            encs = [
+                model.encode(tok, r, max_state=args.max_state, max_branch=args.max_branch, strict=False)
+                for r in aug_recs
+            ]
+            logits_batch = model.forward_batch(encs, calibration_mode="raw")
+            batch_losses: list[torch.Tensor] = []
+            for rec_i, q_logits in zip(aug_recs, logits_batch):
+                for q, z in zip(rec_i["questions"], q_logits):
+                    batch_losses.append(
+                        question_loss(z, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
+                    )
+            if not batch_losses:
+                continue
+            loss = torch.stack(batch_losses).mean() / args.grad_accum
+            loss.backward()
+            accum_loss += float(loss.item()) * args.grad_accum
+            accum_count += 1
+
+            is_step = ((mb + 1) % args.grad_accum == 0) or (mb + 1 == n_batches)
+            if is_step:
+                torch.nn.utils.clip_grad_norm_(model.trainable_parameters(), args.max_grad_norm)
+                opt.step()
+                sched.step()
+                opt.zero_grad(set_to_none=True)
+                global_step += 1
+                if global_step % args.log_every == 0 or global_step == 1:
+                    avg_l = accum_loss / max(accum_count, 1)
+                    elapsed = time.perf_counter() - t_start
+                    rec_log = {
+                        "step": global_step,
+                        "total_steps": total_steps,
+                        "epoch": epoch + 1,
+                        "train_loss": round(avg_l, 4),
+                        "lr": round(sched.get_last_lr()[0], 7),
+                        "elapsed_s": round(elapsed, 1),
+                    }
+                    with log_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rec_log) + "\n")
+                    print(json.dumps(rec_log), flush=True)
+                accum_loss = 0.0
+                accum_count = 0
+
+                if args.eval_every > 0 and global_step % args.eval_every == 0:
+                    val_rows, _ = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch)
+                    val_m = summarize_rows(val_rows)
+                    val_log = {"step": global_step, "val": val_m}
+                    with log_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(val_log) + "\n")
+                    print(json.dumps(val_log), flush=True)
+                    if val_m["nll"] < best_score:
+                        best_score = val_m["nll"]
+                        save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
+                    model.train()
+
+        val_rows, _ = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch)
+        val_m = summarize_rows(val_rows)
+        val_log = {"step": global_step, "epoch_end": epoch + 1, "val": val_m}
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(val_log) + "\n")
+        print(json.dumps(val_log), flush=True)
+        if val_m["nll"] < best_score:
+            best_score = val_m["nll"]
+            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
+
+    save_checkpoint(model, out_dir / "last", extra_meta={"step": global_step})
+
+    val_rows, val_h = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch, collect_hidden=True)
+    if val_h is not None and val_rows:
+        cal_report, full_static, full_dynamic = cross_validated_calibration_study(
+            model.head, val_h, val_rows, folds=5, seed=args.seed, device=args.device
+        )
+        model.head.static_temperature = full_static
+        model.head.temp_head.load_state_dict(full_dynamic.state_dict())
+        model.head.dynamic_enabled = True
+        (out_dir / "val_calibration.json").write_text(json.dumps(cal_report, indent=2), encoding="utf-8")
+        save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_calibration": cal_report["arms"]})
+        print("CALIBRATION_SUMMARY:", json.dumps(cal_report["dynamic_vs_static_oof"]), flush=True)
+
+    return best_dir
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-model", default=DEFAULT_BASE_MODEL)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--dtype", default="bf16", choices=["bf16", "fp32"])
+    parser.add_argument("--lora-r", type=int, default=32)
+    parser.add_argument("--lora-alpha", type=int, default=64)
+    parser.add_argument("--lora-dropout", type=float, default=0.05)
+    parser.add_argument("--lora-targets", default="all", choices=["all", "attn", "mlp"])
+    parser.add_argument("--pointer-dim", type=int, default=512)
+    parser.add_argument("--no-option-isolation", action="store_true")
+    parser.add_argument("--n-per-source", type=int, default=600)
+    parser.add_argument("--val-per-source", type=int, default=80)
+    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--grad-accum", type=int, default=8)
+    parser.add_argument("--lr", type=float, default=1.5e-4)
+    parser.add_argument("--head-lr", type=float, default=5e-4)
+    parser.add_argument("--weight-decay", type=float, default=0.01)
+    parser.add_argument("--warmup-ratio", type=float, default=0.08)
+    parser.add_argument("--max-grad-norm", type=float, default=1.0)
+    parser.add_argument("--brier-weight", type=float, default=0.25)
+    parser.add_argument("--ordinal-weight", type=float, default=0.25)
+    parser.add_argument("--p-nota", type=float, default=0.15)
+    parser.add_argument("--p-inject", type=float, default=0.12)
+    parser.add_argument("--max-state", type=int, default=MAX_STATE)
+    parser.add_argument("--max-branch", type=int, default=MAX_BRANCH)
+    parser.add_argument("--max-packed", type=int, default=MAX_PACKED)
+    parser.add_argument("--gradient-checkpointing", action="store_true", default=True)
+    parser.add_argument("--length-sort", action="store_true", default=True)
+    parser.add_argument("--log-every", type=int, default=10)
+    parser.add_argument("--eval-every", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    train(args)
+
+
+if __name__ == "__main__":
+    main()

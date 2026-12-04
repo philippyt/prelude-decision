@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import torch
+
+from prelude_decision.checkpoint import load_checkpoint
+from prelude_decision.eval_suites import build_european_suite, build_noreval_suite
+from prelude_decision.evaluate import score_records
+from prelude_decision.metrics import summarize_rows, weighted_source_ece
+from prelude_decision.quant import load_quantized_checkpoint, quantize_backbone_inplace, save_quantized_checkpoint
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--quantize-attn", action="store_true")
+    parser.add_argument("--eval-limit", type=int, default=80)
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args()
+
+    t0 = time.perf_counter()
+    model, tok, _ = load_checkpoint(args.checkpoint, device=args.device, dtype=torch.bfloat16)
+    model.merge_lora()
+    replaced = quantize_backbone_inplace(model.lm, scheme="fp8", quantize_attn=args.quantize_attn)
+    out = save_quantized_checkpoint(
+        model,
+        tok,
+        args.out,
+        scheme="fp8",
+        quantize_attn=args.quantize_attn,
+        extra_meta={"quantized_layers": replaced},
+    )
+    del model
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    qmodel, qtok, _ = load_quantized_checkpoint(out, device=args.device)
+    recs = build_noreval_suite(limit_per_task=args.eval_limit) + build_european_suite(limit_per_source=args.eval_limit)
+    rows, _ = score_records(qmodel, qtok, recs, calibration_mode="dynamic")
+    gib = sum(f.stat().st_size for f in Path(out).rglob("*") if f.is_file()) / (1024**3)
+    vram = torch.cuda.memory_allocated() / (1024**3) if torch.cuda.is_available() else 0.0
+    summary = {
+        "scheme": "fp8",
+        "quantized_layers": replaced,
+        "disk_gib": round(gib, 2),
+        "vram_gib": round(vram, 2),
+        "elapsed_s": round(time.perf_counter() - t0, 1),
+        "metrics": summarize_rows(rows),
+        "weighted_source_ece": weighted_source_ece(rows),
+    }
+    (Path(out) / "quant_eval.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()
