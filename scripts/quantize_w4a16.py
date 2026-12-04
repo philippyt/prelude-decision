@@ -26,15 +26,20 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--group-size", type=int, default=64)
     parser.add_argument("--calib-samples", type=int, default=64)
+    parser.add_argument("--calib-jsonl", default=None)
     parser.add_argument("--quantize-attn", action="store_true")
     parser.add_argument("--eval-limit", type=int, default=80)
+    parser.add_argument("--eval-dir", default=None)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
     model, tok, _ = load_checkpoint(args.checkpoint, device=args.device, dtype=torch.bfloat16)
     model.merge_lora()
-    calib_recs = build_calibration_subset(n_samples=args.calib_samples, seed=42)
+    if args.calib_jsonl:
+        calib_recs = [json.loads(l) for l in Path(args.calib_jsonl).read_text(encoding="utf-8").splitlines() if l.strip()][: args.calib_samples]
+    else:
+        calib_recs = build_calibration_subset(n_samples=args.calib_samples, seed=42)
     hessians = collect_activation_hessian_diag(model, tok, calib_recs, quantize_attn=args.quantize_attn)
     replaced = quantize_backbone_inplace(
         model.lm,
@@ -57,7 +62,12 @@ def main() -> None:
         torch.cuda.empty_cache()
 
     qmodel, qtok, _ = load_quantized_checkpoint(out, device=args.device)
-    recs = build_noreval_suite(limit_per_task=args.eval_limit) + build_european_suite(limit_per_source=args.eval_limit)
+    if args.eval_dir:
+        ed = Path(args.eval_dir)
+        recs = [json.loads(l) for l in (ed / "noreval.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        recs += [json.loads(l) for l in (ed / "european.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    else:
+        recs = build_noreval_suite(limit_per_task=args.eval_limit) + build_european_suite(limit_per_source=args.eval_limit)
     rows, _ = score_records(qmodel, qtok, recs, calibration_mode="dynamic")
     gib = sum(f.stat().st_size for f in Path(out).rglob("*") if f.is_file()) / (1024**3)
     vram = torch.cuda.memory_allocated() / (1024**3) if torch.cuda.is_available() else 0.0

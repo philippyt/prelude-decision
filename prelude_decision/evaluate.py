@@ -147,9 +147,15 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
     model, tok, meta = load_checkpoint(args.checkpoint, device=args.device, dtype=dtype, max_layers=args.max_layers)
 
-    noreval_recs = build_noreval_suite(limit_per_task=args.noreval_limit)
-    eu_recs = build_european_suite(limit_per_source=args.eu_limit)
-    ff_recs = build_false_friends_suite()
+    if args.eval_dir:
+        ed = Path(args.eval_dir)
+        noreval_recs = [json.loads(l) for l in (ed / "noreval.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        eu_recs = [json.loads(l) for l in (ed / "european.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        ff_recs = [json.loads(l) for l in (ed / "false_friends.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    else:
+        noreval_recs = build_noreval_suite(limit_per_task=args.noreval_limit)
+        eu_recs = build_european_suite(limit_per_source=args.eu_limit)
+        ff_recs = build_false_friends_suite()
 
     noreval_rows, noreval_h = score_records(model, tok, noreval_recs, calibration_mode="dynamic", collect_hidden=True)
     eu_rows, eu_h = score_records(model, tok, eu_recs, calibration_mode="dynamic", collect_hidden=True)
@@ -217,6 +223,7 @@ def main() -> None:
     parser.add_argument("--noreval-limit", type=int, default=200)
     parser.add_argument("--eu-limit", type=int, default=150)
     parser.add_argument("--stress-limit", type=int, default=200)
+    parser.add_argument("--eval-dir", default=None)
     parser.add_argument("--save-calibrated", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()

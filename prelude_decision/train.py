@@ -87,11 +87,15 @@ def train(args: argparse.Namespace) -> Path:
     log_path = out_dir / "train_log.jsonl"
 
     tok = load_tokenizer(args.base_model)
-    train_recs, val_recs = build_training_corpus(
-        n_per_source=args.n_per_source,
-        val_per_source=args.val_per_source,
-        seed=args.seed,
-    )
+    if args.train_jsonl and args.val_jsonl:
+        train_recs = [json.loads(line) for line in Path(args.train_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+        val_recs = [json.loads(line) for line in Path(args.val_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+    else:
+        train_recs, val_recs = build_training_corpus(
+            n_per_source=args.n_per_source,
+            val_per_source=args.val_per_source,
+            seed=args.seed,
+        )
     train_recs = [
         r for r in train_recs
         if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
@@ -271,6 +275,8 @@ def main() -> None:
     parser.add_argument("--no-option-isolation", action="store_true")
     parser.add_argument("--n-per-source", type=int, default=600)
     parser.add_argument("--val-per-source", type=int, default=80)
+    parser.add_argument("--train-jsonl", default=None)
+    parser.add_argument("--val-jsonl", default=None)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--grad-accum", type=int, default=8)

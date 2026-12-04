@@ -80,7 +80,13 @@ def run_layer_probe(args: argparse.Namespace) -> dict[str, Any]:
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
     model, tok, _ = load_checkpoint(args.checkpoint, device=args.device, dtype=dtype)
     layers = [int(x) for x in args.layers.split(",")]
-    records = build_noreval_suite(limit_per_task=args.limit) + build_european_suite(limit_per_source=args.limit)
+    if args.eval_dir:
+        ed = Path(args.eval_dir)
+        nr = [json.loads(l) for l in (ed / "noreval.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        eu = [json.loads(l) for l in (ed / "european.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        records = nr[: args.limit * 5] + eu[: args.limit * 5]
+    else:
+        records = build_noreval_suite(limit_per_task=args.limit) + build_european_suite(limit_per_source=args.limit)
     packed, meta_rows = collect_layer_states(model, tok, records, layers)
     n = len(meta_rows)
     split = int(0.6 * n)
@@ -117,6 +123,7 @@ def main() -> None:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--layers", default="12,18,24,28,32,36")
     parser.add_argument("--limit", type=int, default=40)
+    parser.add_argument("--eval-dir", default=None)
     parser.add_argument("--steps", type=int, default=250)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--dtype", default="bf16", choices=["bf16", "fp32"])
