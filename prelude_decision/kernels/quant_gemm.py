@@ -72,14 +72,15 @@ if _HAS_TRITON:
         BLOCK_M: tl.constexpr,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
+        HALF_K: tl.constexpr,
     ):
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
         offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        offs_kh = tl.arange(0, HALF_K)
         acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-        half_k = BLOCK_K // 2
-        offs_kh = tl.arange(0, half_k)
         for k_start in range(0, K, BLOCK_K):
             grp = k_start // GROUP_SIZE
             sc = tl.load(
@@ -94,18 +95,13 @@ if _HAS_TRITON:
             ).to(tl.int32)
             lo = ((packed & 0x0F) - 8).to(tl.float32) * sc[:, None]
             hi = (((packed >> 4) & 0x0F) - 8).to(tl.float32) * sc[:, None]
-            x_lo = tl.load(
-                x_ptr + offs_m[:, None] * stride_xm + (k_start + 2 * offs_kh[None, :]) * stride_xk,
-                mask=(offs_m[:, None] < M) & ((k_start + 2 * offs_kh[None, :]) < K),
+            w_tile = tl.interleave(lo, hi).to(tl.bfloat16)
+            x_tile = tl.load(
+                x_ptr + offs_m[:, None] * stride_xm + (k_start + offs_k[None, :]) * stride_xk,
+                mask=(offs_m[:, None] < M) & ((k_start + offs_k[None, :]) < K),
                 other=0.0,
             ).to(tl.bfloat16)
-            x_hi = tl.load(
-                x_ptr + offs_m[:, None] * stride_xm + (k_start + 2 * offs_kh[None, :] + 1) * stride_xk,
-                mask=(offs_m[:, None] < M) & ((k_start + 2 * offs_kh[None, :] + 1) < K),
-                other=0.0,
-            ).to(tl.bfloat16)
-            acc += tl.dot(x_lo, tl.trans(lo.to(tl.bfloat16)))
-            acc += tl.dot(x_hi, tl.trans(hi.to(tl.bfloat16)))
+            acc += tl.dot(x_tile, tl.trans(w_tile))
         tl.store(
             out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
             acc.to(tl.bfloat16),
@@ -196,7 +192,7 @@ def w4a16_linear_forward(
         xc = x_2d.contiguous().to(torch.bfloat16)
         out = torch.empty((m, out_features), dtype=torch.bfloat16, device=xc.device)
         block_m = 64 if m >= 64 else 32 if m >= 32 else 16
-        block_n = 64
+        block_n = 128 if m >= 64 else 64
         grid = (triton.cdiv(m, block_m), triton.cdiv(out_features, block_n))
         _w4a16_matmul_kernel[grid](
             xc,
@@ -218,6 +214,7 @@ def w4a16_linear_forward(
             BLOCK_M=block_m,
             BLOCK_N=block_n,
             BLOCK_K=64,
+            HALF_K=32,
             num_warps=4,
             num_stages=3,
         )
