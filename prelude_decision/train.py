@@ -302,7 +302,17 @@ def train(args: argparse.Namespace) -> Path:
             best_meta = json.loads((best_dir / "meta.json").read_text(encoding="utf-8"))
             best_step = int(best_meta.get("best_step", global_step))
 
-    val_rows, val_h = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch, collect_hidden=True)
+    if args.cal_jsonl and Path(args.cal_jsonl).exists():
+        with Path(args.cal_jsonl).open("r", encoding="utf-8") as f:
+            cal_recs = [json.loads(line) for line in f if line.strip()]
+        cal_recs = [
+            r for r in cal_recs
+            if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
+        ]
+    else:
+        cal_recs = val_recs
+
+    val_rows, val_h = evaluate_split(model, tok, cal_recs, args.max_state, args.max_branch, collect_hidden=True)
     if val_h is not None and val_rows:
         cal_report, full_static, full_dynamic = cross_validated_calibration_study(
             model.head, val_h, val_rows, folds=5, seed=args.seed, device=args.device
@@ -311,7 +321,15 @@ def train(args: argparse.Namespace) -> Path:
         model.head.temp_head.load_state_dict(full_dynamic.state_dict())
         model.head.dynamic_enabled = True
         (out_dir / "val_calibration.json").write_text(json.dumps(cal_report, indent=2), encoding="utf-8")
-        save_checkpoint(model, best_dir, extra_meta={"best_step": best_step, "val_calibration": cal_report["arms"]})
+        save_checkpoint(
+            model,
+            best_dir,
+            extra_meta={
+                "best_step": best_step,
+                "calibrated_on_ood": bool(args.cal_jsonl),
+                "val_calibration": cal_report["arms"],
+            },
+        )
         print("CALIBRATION_SUMMARY:", json.dumps(cal_report["dynamic_vs_static_oof"]), flush=True)
 
     return best_dir
@@ -337,6 +355,7 @@ def main() -> None:
     parser.add_argument("--val-per-source", type=int, default=80)
     parser.add_argument("--train-jsonl", default=None)
     parser.add_argument("--val-jsonl", default=None)
+    parser.add_argument("--cal-jsonl", default=None)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--grad-accum", type=int, default=8)

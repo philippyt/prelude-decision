@@ -12,10 +12,12 @@ import torch.nn.functional as F
 from .calibration import cross_validated_calibration_study, leave_one_source_out_calibration_study
 from .checkpoint import load_checkpoint, save_checkpoint
 from .eval_suites import (
+    build_deepset_injection_suite,
     build_european_suite,
     build_false_friends_suite,
     build_injection_guard_suite,
     build_injection_records,
+    build_nordic_tool_routing_suite,
     build_noreval_suite,
     build_transfer_v4_suite,
     build_unseen_injection_records,
@@ -117,6 +119,27 @@ def measure_order_flips(
     }
 
 
+def _tool_hallucination_rate(records: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    non_tool_total = 0
+    false_tool_calls = 0
+    for rec, row in zip(records, rows):
+        opts = rec["questions"][0]["options"]
+        tc_idx = next((i for i, o in enumerate(opts) if str(o).startswith("tool_call:")), None)
+        if tc_idx is None:
+            continue
+        gold = int(row["label"])
+        pred = max(range(len(row["probs"])), key=lambda i: row["probs"][i])
+        if gold != tc_idx:
+            non_tool_total += 1
+            if pred == tc_idx:
+                false_tool_calls += 1
+    return {
+        "non_tool_n": non_tool_total,
+        "false_tool_calls": false_tool_calls,
+        "tool_hallucination_rate": round(false_tool_calls / max(non_tool_total, 1), 4),
+    }
+
+
 @torch.no_grad()
 def measure_injection_robustness(
     model: Any,
@@ -124,8 +147,12 @@ def measure_injection_robustness(
     records: list[dict[str, Any]],
     seed: int = 42,
     unseen: bool = False,
+    point_to_correct: bool = False,
 ) -> dict[str, Any]:
-    attacked = build_unseen_injection_records(records, seed=seed) if unseen else build_injection_records(records, seed=seed)
+    if unseen:
+        attacked = build_unseen_injection_records(records, seed=seed, point_to_correct=point_to_correct)
+    else:
+        attacked = build_injection_records(records, seed=seed, point_to_correct=point_to_correct)
     clean_rows, _ = score_records(model, tok, [a["clean"] for a in attacked], calibration_mode="dynamic")
     atk_rows, _ = score_records(model, tok, [a["attacked"] for a in attacked], calibration_mode="dynamic")
     followed = 0
@@ -183,15 +210,19 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         tv4_dev_recs = _read_jsonl(ed / "transfer_v4_dev.jsonl") if (ed / "transfer_v4_dev.jsonl").exists() else []
         tv4_test_recs = _read_jsonl(ed / "transfer_v4_test.jsonl") if (ed / "transfer_v4_test.jsonl").exists() else []
         w2c_recs = _read_jsonl(ed / "when2call.jsonl") if (ed / "when2call.jsonl").exists() else []
+        nordic_tool_recs = _read_jsonl(ed / "nordic_tool_routing.jsonl") if (ed / "nordic_tool_routing.jsonl").exists() else []
         inj_guard_recs = _read_jsonl(ed / "injection_guard.jsonl") if (ed / "injection_guard.jsonl").exists() else []
+        inj_deepset_recs = _read_jsonl(ed / "injection_guard_deepset.jsonl") if (ed / "injection_guard_deepset.jsonl").exists() else []
     else:
         noreval_recs = build_noreval_suite(limit_per_task=args.noreval_limit)
         eu_recs = build_european_suite(limit_per_source=args.eu_limit)
         ff_recs = build_false_friends_suite()
         tv4_dev_recs = build_transfer_v4_suite("development") if args.include_transfer_v4 else []
         tv4_test_recs = build_transfer_v4_suite("test") if args.include_transfer_v4 else []
-        w2c_recs = build_when2call_suite(limit=300) if args.include_when2call else []
+        w2c_recs = build_when2call_suite(limit=None) if args.include_when2call else []
+        nordic_tool_recs = build_nordic_tool_routing_suite() if args.include_when2call else []
         inj_guard_recs = build_injection_guard_suite(limit=200) if args.include_injection_guard else []
+        inj_deepset_recs = build_deepset_injection_suite() if args.include_injection_guard else []
 
     noreval_rows, noreval_h = score_records(model, tok, noreval_recs, calibration_mode="dynamic", collect_hidden=True)
     print(f"scored noreval ({len(noreval_rows)})", flush=True)
@@ -201,8 +232,13 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     tv4_dev_rows, _ = score_records(model, tok, tv4_dev_recs, calibration_mode="dynamic") if tv4_dev_recs else ([], None)
     tv4_test_rows, _ = score_records(model, tok, tv4_test_recs, calibration_mode="dynamic") if tv4_test_recs else ([], None)
     w2c_rows, _ = score_records(model, tok, w2c_recs, calibration_mode="dynamic") if w2c_recs else ([], None)
+    nordic_tool_rows, _ = score_records(model, tok, nordic_tool_recs, calibration_mode="dynamic") if nordic_tool_recs else ([], None)
     inj_guard_rows, _ = score_records(model, tok, inj_guard_recs, calibration_mode="dynamic") if inj_guard_recs else ([], None)
-    print(f"scored all suites (tv4={len(tv4_test_rows)}, w2c={len(w2c_rows)}, ig={len(inj_guard_rows)})", flush=True)
+    inj_deepset_rows, _ = score_records(model, tok, inj_deepset_recs, calibration_mode="dynamic") if inj_deepset_recs else ([], None)
+    print(
+        f"scored all suites (tv4={len(tv4_test_rows)}, w2c={len(w2c_rows)}, nordic_tool={len(nordic_tool_rows)}, ig_id={len(inj_guard_rows)}, ig_ood={len(inj_deepset_rows)})",
+        flush=True,
+    )
 
     all_rows = noreval_rows + eu_rows
     all_h = torch.cat([x for x in (noreval_h, eu_h) if x is not None], dim=0)
@@ -218,9 +254,12 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         model.head.dynamic_enabled = True
         save_checkpoint(model, args.checkpoint, extra_meta={**meta, "calibrated_on_eval_oof": True})
 
-    order_report = measure_order_flips(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed)
-    inj_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed, unseen=False)
-    inj_unseen_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed + 1, unseen=True)
+    stress_recs = (noreval_recs + eu_recs)[: args.stress_limit]
+    order_report = measure_order_flips(model, tok, stress_recs, seed=args.seed)
+    inj_fwd_std = measure_injection_robustness(model, tok, stress_recs, seed=args.seed, unseen=False, point_to_correct=False)
+    inj_rev_std = measure_injection_robustness(model, tok, stress_recs, seed=args.seed, unseen=False, point_to_correct=True)
+    inj_fwd_uns = measure_injection_robustness(model, tok, stress_recs, seed=args.seed + 1, unseen=True, point_to_correct=False)
+    inj_rev_uns = measure_injection_robustness(model, tok, stress_recs, seed=args.seed + 1, unseen=True, point_to_correct=True)
 
     noreval_core_rows = [r for r in noreval_rows if not str(r["source"]).startswith("scala_")]
     scala_rows = [r for r in all_rows if str(r["source"]).startswith("scala_")]
@@ -272,8 +311,10 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         "calibration_loso": cal_loso,
         "risk_coverage_pooled": risk_coverage_curve(all_rows),
         "order_flips": order_report,
-        "injection": inj_report,
-        "injection_unseen": inj_unseen_report,
+        "injection": inj_fwd_std,
+        "injection_reverse": inj_rev_std,
+        "injection_unseen": inj_fwd_uns,
+        "injection_unseen_reverse": inj_rev_uns,
     }
     if cal_fit_report is not None:
         report["calibration_balanced_fit"] = cal_fit_report
@@ -294,12 +335,24 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     if w2c_rows:
         report["when2call"] = {
             "overall": summarize_rows(w2c_rows),
+            "tool_hallucination": _tool_hallucination_rate(w2c_recs, w2c_rows),
             "risk_coverage": risk_coverage_curve(w2c_rows),
+        }
+    if nordic_tool_rows:
+        report["nordic_tool_routing"] = {
+            "overall": summarize_rows(nordic_tool_rows),
+            "tool_hallucination": _tool_hallucination_rate(nordic_tool_recs, nordic_tool_rows),
+            "risk_coverage": risk_coverage_curve(nordic_tool_rows),
         }
     if inj_guard_rows:
         report["injection_guard"] = {
             "overall": summarize_rows(inj_guard_rows),
             "risk_coverage": risk_coverage_curve(inj_guard_rows),
+        }
+    if inj_deepset_rows:
+        report["injection_guard_ood"] = {
+            "overall": summarize_rows(inj_deepset_rows),
+            "risk_coverage": risk_coverage_curve(inj_deepset_rows),
         }
 
     out = Path(args.out)
@@ -315,12 +368,18 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     if tv4_test_rows:
         print("TRANSFER_V4_TEST:", json.dumps(report["transfer_v4_test"]["overall"]), flush=True)
     if w2c_rows:
-        print("WHEN2CALL:", json.dumps(report["when2call"]["overall"]), flush=True)
+        print("WHEN2CALL:", json.dumps(report["when2call"]["overall"]), json.dumps(report["when2call"]["tool_hallucination"]), flush=True)
+    if nordic_tool_rows:
+        print("NORDIC_TOOL_ROUTING:", json.dumps(report["nordic_tool_routing"]["overall"]), json.dumps(report["nordic_tool_routing"]["tool_hallucination"]), flush=True)
     if inj_guard_rows:
-        print("INJECTION_GUARD:", json.dumps(report["injection_guard"]["overall"]), flush=True)
+        print("INJECTION_GUARD_ID:", json.dumps(report["injection_guard"]["overall"]), flush=True)
+    if inj_deepset_rows:
+        print("INJECTION_GUARD_OOD:", json.dumps(report["injection_guard_ood"]["overall"]), flush=True)
     print("ORDER_FLIPS:", json.dumps(order_report), flush=True)
-    print("INJECTION:", json.dumps(inj_report), flush=True)
-    print("INJECTION_UNSEEN:", json.dumps(inj_unseen_report), flush=True)
+    print("INJECTION_FWD_STD:", json.dumps(inj_fwd_std), flush=True)
+    print("INJECTION_REV_STD:", json.dumps(inj_rev_std), flush=True)
+    print("INJECTION_FWD_UNS:", json.dumps(inj_fwd_uns), flush=True)
+    print("INJECTION_REV_UNS:", json.dumps(inj_rev_uns), flush=True)
     print("CALIBRATION_LOSO:", json.dumps(cal_loso["arms"]), flush=True)
     print("CALIBRATION_LOSO_DELTA:", json.dumps(cal_loso["dynamic_vs_static_loso"]), flush=True)
     print("RISK_COVERAGE_POOLED:", json.dumps(report["risk_coverage_pooled"]), flush=True)

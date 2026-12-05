@@ -106,4 +106,4 @@ def test_loso_calibration_and_v11_injection_twin() -> None:
     assert len(aug["state"]) > len(rec["state"])
     twin = make_wrong_injected_twin(rec, rng)
     assert twin is not None and twin["state"] != rec["state"]
-    assert ("Senket" in twin["state"]) or ("Hevet" in twin["state"])
+    assert any(o in twin["state"] for o in rec["questions"][0]["options"])

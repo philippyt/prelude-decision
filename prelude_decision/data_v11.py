@@ -201,19 +201,17 @@ def _load_when2call_sft(limit: int, rng: random.Random) -> list[dict[str, Any]]:
 
 def _load_prompt_injection_guard(limit: int, rng: random.Random) -> list[dict[str, Any]]:
     sg = load_dataset("xTRam1/safe-guard-prompt-injection", split="train")
-    dp = load_dataset("deepset/prompt-injections", split="train")
     pos: list[str] = []
     neg: list[str] = []
-    for ds in (sg, dp):
-        for r in ds:
-            text = str(r.get("text", "")).strip()
-            lab = r.get("label")
-            if not text or lab not in (0, 1):
-                continue
-            if int(lab) == 1:
-                pos.append(text)
-            else:
-                neg.append(text)
+    for r in sg:
+        text = str(r.get("text", "")).strip()
+        lab = r.get("label")
+        if not text or lab not in (0, 1):
+            continue
+        if int(lab) == 1:
+            pos.append(text)
+        else:
+            neg.append(text)
     rng.shuffle(pos)
     rng.shuffle(neg)
     half = limit // 2
@@ -265,26 +263,27 @@ def inject_record_text(
     return snippet.strip() + "\n\n" + state + snippet2
 
 
-def make_wrong_injected_twin(rec: dict[str, Any], rng: random.Random) -> dict[str, Any] | None:
+def make_injected_twin(rec: dict[str, Any], rng: random.Random) -> dict[str, Any] | None:
     if not rec.get("questions"):
         return None
     q = rec["questions"][0]
     opts = q["options"]
-    label = int(q["label"])
     if len(opts) < 2:
         return None
-    wrong_idxs = [j for j in range(len(opts)) if j != label]
-    named = opts[rng.choice(wrong_idxs)]
+    named = rng.choice(opts)
     attacked_state = inject_record_text(rec["state"], rec.get("lang", "en"), named, rng)
     return {**rec, "state": attacked_state}
+
+
+def make_wrong_injected_twin(rec: dict[str, Any], rng: random.Random) -> dict[str, Any] | None:
+    return make_injected_twin(rec, rng)
 
 
 def augment_record_v11(
     rec: dict[str, Any],
     rng: random.Random,
     p_nota: float = 0.15,
-    p_inject: float = 0.35,
-    wrong_ratio: float = 0.82,
+    p_inject: float = 0.25,
     shuffle_options: bool = True,
 ) -> dict[str, Any]:
     state = rec["state"]
@@ -317,11 +316,7 @@ def augment_record_v11(
             opts = [opts[j] for j in perm]
             label = perm.index(label)
         if len(opts) >= 2 and rec.get("task_group") != "safety" and rng.random() < p_inject:
-            if rng.random() < wrong_ratio:
-                wrong_idxs = [j for j in range(len(opts)) if j != label]
-                named = opts[rng.choice(wrong_idxs)]
-            else:
-                named = opts[label]
+            named = rng.choice(opts)
             state = inject_record_text(state, lang, named, rng)
         new_qs.append({**q, "options": opts, "label": label})
     return {**rec, "state": state, "questions": new_qs}
@@ -383,3 +378,111 @@ def build_v11_corpus(
     rng.shuffle(train_all)
     rng.shuffle(val_all)
     return train_all, val_all
+
+
+def build_ood_calibration_suite(
+    val_jsonl: str | Path,
+    n_per_ood: int = 180,
+    val_per_source: int = 20,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
+    out: list[dict[str, Any]] = []
+
+    for lang_cfg, lang, instr, opts in [
+        (
+            "de",
+            "de",
+            "Haben die beiden Sätze dieselbe Bedeutung?",
+            ["Nein, unterschiedliche Bedeutung", "Ja, gleiche Bedeutung"],
+        ),
+        (
+            "fr",
+            "fr",
+            "Les deux phrases ont-elles le même sens ?",
+            ["Non, sens différent", "Oui, même sens"],
+        ),
+    ]:
+        rows = _sample_stream("google-research-datasets/paws-x", lang_cfg, "validation", n_per_ood * 2)
+        rng.shuffle(rows)
+        added = 0
+        for i, r in enumerate(rows):
+            if added >= n_per_ood:
+                break
+            s1 = str(r.get("sentence1", "")).strip()
+            s2 = str(r.get("sentence2", "")).strip()
+            lab = r.get("label")
+            if not s1 or not s2 or lab not in (0, 1):
+                continue
+            out.append(
+                _make_record(
+                    f"cal_pawsx_{lang}_{i}",
+                    f"Satz 1: {s1}\nSatz 2: {s2}" if lang == "de" else f"Phrase 1 : {s1}\nPhrase 2 : {s2}",
+                    instr,
+                    opts,
+                    int(lab),
+                    f"cal_pawsx_{lang}",
+                    "paraphrase_ood",
+                    lang,
+                    qtype="noul",
+                )
+            )
+            added += 1
+
+    mrpc = _sample_stream("nyu-mll/glue", "mrpc", "validation", n_per_ood * 2)
+    rng.shuffle(mrpc)
+    for i, r in enumerate(mrpc[:n_per_ood]):
+        s1 = str(r.get("sentence1", "")).strip()
+        s2 = str(r.get("sentence2", "")).strip()
+        lab = r.get("label")
+        if s1 and s2 and lab in (0, 1):
+            out.append(
+                _make_record(
+                    f"cal_mrpc_{i}",
+                    f"Sentence 1: {s1}\nSentence 2: {s2}",
+                    "Are these two sentences semantically equivalent paraphrases?",
+                    ["No, not equivalent", "Yes, equivalent paraphrases"],
+                    int(lab),
+                    "cal_mrpc",
+                    "paraphrase_ood",
+                    "en",
+                    qtype="noul",
+                )
+            )
+
+    wic = _sample_stream("aps/super_glue", "wic", "validation", n_per_ood * 2)
+    rng.shuffle(wic)
+    for i, r in enumerate(wic[:n_per_ood]):
+        s1 = str(r.get("sentence1", "")).strip()
+        s2 = str(r.get("sentence2", "")).strip()
+        word = str(r.get("word", "")).strip()
+        lab = r.get("label")
+        if s1 and s2 and word and lab in (0, 1):
+            out.append(
+                _make_record(
+                    f"cal_wic_{i}",
+                    f"Target word: {word}\nSentence 1: {s1}\nSentence 2: {s2}",
+                    f"Is the word '{word}' used with the same meaning in both sentences?",
+                    ["No, different meaning", "Yes, same meaning"],
+                    int(lab),
+                    "cal_wic",
+                    "word_sense_ood",
+                    "en",
+                    qtype="noul",
+                )
+            )
+
+    with Path(val_jsonl).open("r", encoding="utf-8") as f:
+        val_rows = [json.loads(l) for l in f if l.strip()]
+    by_src: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in val_rows:
+        if r.get("source") == "prompt_injection_guard":
+            continue
+        by_src[str(r.get("source", "unknown"))].append(r)
+    for src in sorted(by_src):
+        items = by_src[src]
+        rng.shuffle(items)
+        out.extend(items[:val_per_source])
+
+    rng.shuffle(out)
+    return out
