@@ -116,14 +116,46 @@ class DecisionHead(nn.Module):
         counts: list[int],
         calibration_mode: str = "dynamic",
     ) -> tuple[list[torch.Tensor], list[float]]:
+        scaled_flat, temps_vec = self.score_many_tensors(
+            h_decide, h_opts, owner, counts, calibration_mode=calibration_mode
+        )
+        return list(scaled_flat.split(counts)), [float(x) for x in temps_vec.detach().cpu()]
+
+    def score_many_tensors(
+        self,
+        h_decide: torch.Tensor,
+        h_opts: torch.Tensor,
+        owner: torch.Tensor,
+        counts: list[int],
+        calibration_mode: str = "dynamic",
+        modes: list[str] | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         qv = self.q(self.norm_q(h_decide))
         kv = self.k(self.norm_k(h_opts))
         ones = torch.ones((h_decide.shape[0],), dtype=torch.float32, device=h_decide.device)
         raw_flat = triton_pointer_scores(qv, kv, owner, ones, self.scale)
-        raw_split = list(raw_flat.split(counts))
-        temps_t: list[torch.Tensor] = []
-        for idx, raw_q in enumerate(raw_split):
-            temps_t.append(self.temperature_for(h_decide[idx], raw_q, mode=calibration_mode))
-        temps_vec = torch.stack(temps_t)
-        scaled_flat = triton_pointer_scores(qv, kv, owner, temps_vec, self.scale)
-        return list(scaled_flat.split(counts)), [float(x) for x in temps_vec.detach().cpu()]
+        q_modes = modes if modes is not None else [calibration_mode] * h_decide.shape[0]
+        if all(m == "raw" for m in q_modes):
+            temps_vec = ones
+        elif all((m == "static" or (m == "dynamic" and not self.dynamic_enabled)) for m in q_modes):
+            temps_vec = torch.full_like(ones, float(self.static_temperature))
+        else:
+            raw_split = raw_flat.split(counts)
+            stats = torch.stack([DynamicTemperatureHead.logit_stats(rq.detach()) for rq in raw_split], dim=0)
+            feat = F.silu(self.temp_head.proj(self.temp_head.norm(h_decide)))
+            sig = torch.sigmoid(self.temp_head.mlp(torch.cat([feat, stats], dim=-1)).squeeze(-1))
+            dyn_t = self.temp_head.t_min + (self.temp_head.t_max - self.temp_head.t_min) * sig
+            if all(m == "dynamic" for m in q_modes) and self.dynamic_enabled:
+                temps_vec = dyn_t
+            else:
+                temps_list = [
+                    ones[i]
+                    if q_modes[i] == "raw"
+                    else dyn_t[i]
+                    if (q_modes[i] == "dynamic" and self.dynamic_enabled)
+                    else ones[i] * float(self.static_temperature)
+                    for i in range(h_decide.shape[0])
+                ]
+                temps_vec = torch.stack(temps_list)
+        scaled_flat = raw_flat / temps_vec[owner]
+        return scaled_flat, temps_vec

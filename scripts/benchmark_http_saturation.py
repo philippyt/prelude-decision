@@ -90,8 +90,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--quantized", action="store_true")
-    parser.add_argument("--max-batch-size", type=int, default=16)
-    parser.add_argument("--max-batch-wait-ms", type=float, default=4.0)
+    parser.add_argument("--compile", action="store_true")
+    parser.add_argument("--max-batch-size", type=int, default=32)
+    parser.add_argument("--max-batch-wait-ms", type=float, default=2.0)
     parser.add_argument("--port", type=int, default=8019)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -115,6 +116,8 @@ def main() -> None:
     ]
     if args.quantized:
         cmd.append("--quantized")
+    if args.compile:
+        cmd.append("--compile")
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     base_url = f"http://127.0.0.1:{args.port}"

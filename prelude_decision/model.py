@@ -8,7 +8,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer, DynamicCache
 
-from .attribution import extract_evidence_spans
+from .attribution import compute_state_token_scores, extract_evidence_spans, spans_from_token_scores
 from .encoder import (
     ROW_PASS_TOKENS,
     SERVE_MAX_BRANCH,
@@ -393,13 +393,14 @@ class DecisionModel(nn.Module):
             "prefix": prefix or new_prefix,
         }
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def predict_batch(
         self,
         encs: list[dict[str, Any]],
         calibration_modes: list[str] | None = None,
         return_evidences: list[bool] | None = None,
         evidence_top_ks: list[int] | None = None,
+        defer_evidence_spans: bool = False,
     ) -> list[dict[str, Any]]:
         if not encs:
             return []
@@ -407,22 +408,108 @@ class DecisionModel(nn.Module):
         ev_flags = return_evidences or [False] * len(encs)
         top_ks = evidence_top_ks or [3] * len(encs)
         hs = self.hidden_batch(encs)
-        out: list[dict[str, Any]] = []
+
+        dec_b: list[int] = []
+        dec_pos: list[int] = []
+        opt_b: list[int] = []
+        opt_pos: list[int] = []
+        counts: list[int] = []
+        q_modes: list[str] = []
+        q_per_req: list[int] = []
         for b, enc in enumerate(encs):
-            h = hs[b, : len(enc["ids"])]
-            logits_list, temps, ev = self._readout_with_meta(
-                h, enc, modes[b], ev_flags[b], top_ks[b]
-            )
+            q_cnt = len(enc["decide_idx"])
+            q_per_req.append(q_cnt)
+            for d, oi in zip(enc["decide_idx"], enc["opt_idx"]):
+                dec_b.append(b)
+                dec_pos.append(d)
+                counts.append(len(oi))
+                q_modes.append(modes[b])
+                for o in oi:
+                    opt_b.append(b)
+                    opt_pos.append(o)
+
+        h_dec_all = hs[
+            torch.tensor(dec_b, dtype=torch.long, device=self.device),
+            torch.tensor(dec_pos, dtype=torch.long, device=self.device),
+        ]
+        h_opt_all = hs[
+            torch.tensor(opt_b, dtype=torch.long, device=self.device),
+            torch.tensor(opt_pos, dtype=torch.long, device=self.device),
+        ]
+        owner = torch.tensor(
+            [q for q, c in enumerate(counts) for _ in range(c)],
+            dtype=torch.long,
+            device=self.device,
+        )
+        scaled_flat, temps_vec = self.head.score_many_tensors(
+            h_dec_all, h_opt_all, owner, counts, modes=q_modes
+        )
+        logits_split = scaled_flat.split(counts)
+        probs_split = [F.softmax(z, dim=-1) for z in logits_split]
+
+        ev_score_tensors: list[torch.Tensor | None] = [None] * len(encs)
+        q_cursor = 0
+        o_cursor = 0
+        for b, enc in enumerate(encs):
+            q_cnt = q_per_req[b]
+            req_counts = counts[q_cursor : q_cursor + q_cnt]
+            if ev_flags[b]:
+                ls = enc["seg"].count(0)
+                req_h_dec = h_dec_all[q_cursor : q_cursor + q_cnt]
+                req_h_opts = list(h_opt_all[o_cursor : o_cursor + sum(req_counts)].split(req_counts))
+                req_probs = probs_split[q_cursor : q_cursor + q_cnt]
+                ev_score_tensors[b] = compute_state_token_scores(
+                    self.head, hs[b, :ls], req_h_dec, req_h_opts, req_probs
+                )
+            q_cursor += q_cnt
+            o_cursor += sum(req_counts)
+
+        scaled_cpu = scaled_flat.detach().cpu()
+        probs_cpu = torch.cat(probs_split, dim=0).detach().cpu()
+        temps_cpu = temps_vec.detach().cpu().tolist()
+        ev_scores_cpu = [t.detach().cpu().tolist() if t is not None else None for t in ev_score_tensors]
+
+        out: list[dict[str, Any]] = []
+        q_cursor = 0
+        o_cursor = 0
+        for b, enc in enumerate(encs):
+            q_cnt = q_per_req[b]
+            req_counts = counts[q_cursor : q_cursor + q_cnt]
+            req_probs_list: list[list[float]] = []
+            req_logits_list: list[list[float]] = []
+            for c in req_counts:
+                req_probs_list.append(probs_cpu[o_cursor : o_cursor + c].tolist())
+                req_logits_list.append(scaled_cpu[o_cursor : o_cursor + c].tolist())
+                o_cursor += c
+            req_temps = [float(t) for t in temps_cpu[q_cursor : q_cursor + q_cnt]]
+            q_cursor += q_cnt
+            raw_ev = ev_scores_cpu[b]
+            ev_out: Any = None
+            if ev_flags[b] and raw_ev is not None:
+                if defer_evidence_spans:
+                    ev_out = raw_ev
+                else:
+                    state_text = enc.get("state_text") or ""
+                    state_offsets = enc.get("state_offsets") or []
+                    ev_out = [
+                        spans_from_token_scores(row_sc, state_text, state_offsets, top_k=top_ks[b])
+                        for row_sc in raw_ev
+                    ]
             out.append(
                 {
-                    "probs": [F.softmax(z, dim=-1).cpu().tolist() for z in logits_list],
-                    "logits": [z.cpu().tolist() for z in logits_list],
-                    "temperatures": temps,
-                    "evidence": ev,
+                    "probs": req_probs_list,
+                    "logits": req_logits_list,
+                    "temperatures": req_temps,
+                    "evidence": ev_out,
                     "prefix": None,
                 }
             )
         return out
+
+    def compile_layers(self, dynamic: bool = True) -> None:
+        if hasattr(self.lm, "layers"):
+            for i in range(len(self.lm.layers)):
+                self.lm.layers[i] = torch.compile(self.lm.layers[i], dynamic=dynamic)
 
     def trainable_parameters(self) -> list[nn.Parameter]:
         return [p for p in self.parameters() if p.requires_grad]

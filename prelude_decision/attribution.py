@@ -38,31 +38,14 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
     return merged
 
 
-def extract_evidence_spans(
-    head: DecisionHead,
-    h_state: torch.Tensor,
-    h_decide: torch.Tensor,
-    h_opts: torch.Tensor,
-    probs: torch.Tensor,
+def spans_from_token_scores(
+    tok_scores: list[float],
     state_text: str,
     state_offsets: list[tuple[int, int]],
     top_k: int = 3,
 ) -> list[dict[str, Any]]:
-    if h_state.shape[0] <= 1 or not state_text:
+    if not tok_scores or not state_text:
         return []
-    with torch.no_grad():
-        win_idx = int(torch.argmax(probs).item())
-        if h_opts.shape[0] >= 2:
-            masked = probs.clone()
-            masked[win_idx] = -1.0
-            alt_idx = int(torch.argmax(masked).item())
-            contrast_opt = h_opts[win_idx] - h_opts[alt_idx]
-        else:
-            contrast_opt = h_opts[win_idx]
-        contrast = F.normalize(contrast_opt.float(), dim=-1) + 0.35 * F.normalize(h_decide.float(), dim=-1)
-        contrast = F.normalize(contrast, dim=-1)
-        tok_h = F.normalize(head.norm_k(h_state[1:].float()), dim=-1)
-        tok_scores = triton_span_scores(tok_h, contrast).cpu().tolist()
     offsets = state_offsets[1:]
     spans = _sentence_spans(state_text)
     scored: list[tuple[float, int, int]] = []
@@ -92,3 +75,54 @@ def extract_evidence_spans(
         }
         for sc, s, e in top
     ]
+
+
+def compute_state_token_scores(
+    head: DecisionHead,
+    h_state: torch.Tensor,
+    h_decides: torch.Tensor,
+    h_opts_list: list[torch.Tensor],
+    probs_list: list[torch.Tensor],
+) -> torch.Tensor:
+    if h_state.shape[0] <= 1 or not h_opts_list:
+        return h_state.new_empty((len(h_opts_list), 0))
+    contrasts: list[torch.Tensor] = []
+    for q_idx, (ho, probs) in enumerate(zip(h_opts_list, probs_list)):
+        if ho.shape[0] >= 2:
+            top2 = torch.topk(probs, 2).indices
+            contrast_opt = ho[top2[0]] - ho[top2[1]]
+        else:
+            contrast_opt = ho[0]
+        c = F.normalize(contrast_opt.float(), dim=-1) + 0.35 * F.normalize(h_decides[q_idx].float(), dim=-1)
+        contrasts.append(F.normalize(c, dim=-1))
+    c_mat = torch.stack(contrasts, dim=0)
+    tok_h = F.normalize(head.norm_k(h_state[1:].float()), dim=-1)
+    return torch.matmul(c_mat, tok_h.t())
+
+
+def extract_evidence_spans(
+    head: DecisionHead,
+    h_state: torch.Tensor,
+    h_decide: torch.Tensor,
+    h_opts: torch.Tensor,
+    probs: torch.Tensor,
+    state_text: str,
+    state_offsets: list[tuple[int, int]],
+    top_k: int = 3,
+) -> list[dict[str, Any]]:
+    if h_state.shape[0] <= 1 or not state_text:
+        return []
+    with torch.no_grad():
+        win_idx = int(torch.argmax(probs).item())
+        if h_opts.shape[0] >= 2:
+            masked = probs.clone()
+            masked[win_idx] = -1.0
+            alt_idx = int(torch.argmax(masked).item())
+            contrast_opt = h_opts[win_idx] - h_opts[alt_idx]
+        else:
+            contrast_opt = h_opts[win_idx]
+        contrast = F.normalize(contrast_opt.float(), dim=-1) + 0.35 * F.normalize(h_decide.float(), dim=-1)
+        contrast = F.normalize(contrast, dim=-1)
+        tok_h = F.normalize(head.norm_k(h_state[1:].float()), dim=-1)
+        tok_scores = triton_span_scores(tok_h, contrast).cpu().tolist()
+    return spans_from_token_scores(tok_scores, state_text, state_offsets, top_k=top_k)

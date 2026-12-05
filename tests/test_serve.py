@@ -16,7 +16,7 @@ def test_systemone_endpoint_and_prefix_cache() -> None:
         h = client.get("/health")
         assert h.status_code == 200
         assert h.json()["option_isolation"] is True
-        assert h.json()["max_batch_size"] == 8
+        assert h.json()["max_batch_size"] == 32
 
         payload = {
             "state": "Kunden ønsker å klage på dobbel faktura for april 2026 og forsinket levering.",
