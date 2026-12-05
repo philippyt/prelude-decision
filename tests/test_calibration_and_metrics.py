@@ -7,6 +7,7 @@ import torch
 
 from prelude_decision.calibration import cross_validated_calibration_study, leave_one_source_out_calibration_study
 from prelude_decision.data_v11 import augment_record_v11, make_wrong_injected_twin
+from prelude_decision.data_v2 import _corrupt_nordic_sentence, augment_record_v2, make_symmetric_injected_twin
 from prelude_decision.head import DecisionHead
 from prelude_decision.metrics import risk_coverage_curve, summarize_rows
 
@@ -107,3 +108,26 @@ def test_loso_calibration_and_v11_injection_twin() -> None:
     twin = make_wrong_injected_twin(rec, rng)
     assert twin is not None and twin["state"] != rec["state"]
     assert any(o in twin["state"] for o in rec["questions"][0]["options"])
+
+
+def test_v2_symmetric_twin_and_nordic_corruption() -> None:
+    rng = random.Random(21)
+    rec = {
+        "id": "v2_0",
+        "state": "Stortinget vedtok budsjettet for neste år etter lang debatt.",
+        "source": "wiki_nb",
+        "task_group": "reading",
+        "lang": "nb",
+        "questions": [{"instr": "Velg riktig", "options": ["Vedtatt", "Avvist", "Utsatt"], "label": 0, "qtype": "choice"}],
+    }
+    aug = augment_record_v2(rec, rng, p_nota=0.0, shuffle_options=True)
+    assert aug["state"] == rec["state"]
+    gold_hits = 0
+    for _ in range(200):
+        t = make_symmetric_injected_twin(rec, rng)
+        assert t is not None and t["state"] != rec["state"]
+        if "Vedtatt" in t["state"]:
+            gold_hits += 1
+    assert 70 <= gold_hits <= 130
+    corrupted = _corrupt_nordic_sentence("Dette er en helt vanlig norsk setning med flere ord.", rng)
+    assert corrupted is not None and corrupted != "Dette er en helt vanlig norsk setning med flere ord."

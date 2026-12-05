@@ -16,6 +16,7 @@ from .checkpoint import save_checkpoint
 from .data import augment_record, build_training_corpus
 from .data_v1 import augment_record_v1, build_v1_corpus
 from .data_v11 import augment_record_v11, make_wrong_injected_twin
+from .data_v2 import augment_record_v2, make_symmetric_injected_twin
 from .encoder import MAX_BRANCH, MAX_PACKED, MAX_STATE, fits
 from .lora import load_adapter
 from .metrics import summarize_rows
@@ -194,7 +195,14 @@ def train(args: argparse.Namespace) -> Path:
                     and rng.random() < args.p_consistency
                 )
                 p_inj_cur = 0.0 if use_pair else args.p_inject
-                if args.corpus_version == "v11":
+                if args.corpus_version == "v2":
+                    aug_r = augment_record_v2(
+                        r,
+                        rng,
+                        p_nota=args.p_nota,
+                        shuffle_options=True,
+                    )
+                elif args.corpus_version == "v11":
                     aug_r = augment_record_v11(
                         r,
                         rng,
@@ -214,7 +222,11 @@ def train(args: argparse.Namespace) -> Path:
                 idx_in_b = len(aug_recs)
                 aug_recs.append(aug_r)
                 if use_pair:
-                    twin = make_wrong_injected_twin(aug_r, rng)
+                    twin = (
+                        make_symmetric_injected_twin(aug_r, rng)
+                        if args.corpus_version == "v2"
+                        else make_wrong_injected_twin(aug_r, rng)
+                    )
                     if twin is not None:
                         twin_pairs.append((idx_in_b, twin))
             all_batch_recs = aug_recs + [t for _, t in twin_pairs]
@@ -235,8 +247,11 @@ def train(args: argparse.Namespace) -> Path:
                 for q, z_clean, z_twin in zip(twin_r["questions"], clean_qs, twin_qs):
                     p_clean = F.softmax(z_clean.detach(), dim=-1)
                     kl = F.kl_div(F.log_softmax(z_twin, dim=-1), p_clean, reduction="sum")
-                    ce_twin = question_loss(z_twin, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
-                    batch_losses.append(args.consistency_weight * kl + 0.5 * ce_twin)
+                    if args.corpus_version == "v2":
+                        batch_losses.append(args.consistency_weight * kl)
+                    else:
+                        ce_twin = question_loss(z_twin, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
+                        batch_losses.append(args.consistency_weight * kl + 0.5 * ce_twin)
             if not batch_losses:
                 continue
             loss = torch.stack(batch_losses).mean() / args.grad_accum
@@ -347,7 +362,7 @@ def main() -> None:
     parser.add_argument("--lora-targets", default="all", choices=["all", "attn", "mlp"])
     parser.add_argument("--pointer-dim", type=int, default=512)
     parser.add_argument("--max-layers", type=int, default=None)
-    parser.add_argument("--corpus-version", default="v11", choices=["v0", "v1", "v11"])
+    parser.add_argument("--corpus-version", default="v2", choices=["v0", "v1", "v11", "v2"])
     parser.add_argument("--p-consistency", type=float, default=0.0)
     parser.add_argument("--consistency-weight", type=float, default=0.5)
     parser.add_argument("--no-option-isolation", action="store_true")
