@@ -12,6 +12,7 @@ from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoModel
 
 from .checkpoint import load_checkpoint
+from .kernels.quant_gemm import fp8_linear_forward, w4a16_linear_forward
 from .model import DEFAULT_BASE_MODEL, DecisionModel, load_tokenizer
 
 
@@ -41,9 +42,7 @@ class FP8Linear(nn.Module):
         return mod
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        w = (self.weight_fp8.to(torch.float32) * self.weight_scale).to(x.dtype)
-        b = self.bias.to(x.dtype) if self.bias is not None else None
-        return F.linear(x, w, b)
+        return fp8_linear_forward(x, self.weight_fp8, self.weight_scale, self.bias)
 
 
 class W4A16Linear(nn.Module):
@@ -106,15 +105,7 @@ class W4A16Linear(nn.Module):
         return mod
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        lo = (self.qweight & 0x0F).to(torch.int16) - 8
-        hi = ((self.qweight >> 4) & 0x0F).to(torch.int16) - 8
-        q = torch.stack([lo, hi], dim=-1).view(self.out_features, -1, self.group_size)
-        w = (q.to(torch.float16) * self.scales.unsqueeze(-1)).view(self.out_features, self.padded_in)
-        if self.padded_in != self.in_features:
-            w = w[:, : self.in_features]
-        w = w.to(x.dtype)
-        b = self.bias.to(x.dtype) if self.bias is not None else None
-        return F.linear(x, w, b)
+        return w4a16_linear_forward(x, self.qweight, self.scales, self.in_features, self.group_size, self.bias)
 
 
 def _should_quantize(name: str, quantize_attn: bool = False) -> bool:

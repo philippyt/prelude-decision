@@ -27,3 +27,23 @@ def test_triton_pointer_and_span_parity() -> None:
     got_span = triton_span_scores(h_state, direction)
     ref_span = h_state @ direction
     assert (got_span - ref_span).abs().max().item() < 1e-3
+
+
+@pytest.mark.skipif(not triton_available(), reason="CUDA Triton not available")
+def test_fused_fp8_and_w4a16_gemm_parity() -> None:
+    from prelude_decision.quant import FP8Linear, W4A16Linear
+
+    torch.manual_seed(42)
+    lin = torch.nn.Linear(4096, 12288, bias=False, device="cuda", dtype=torch.bfloat16)
+    x = torch.randn((128, 4096), device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        y_ref = lin(x).float()
+        fp8 = FP8Linear.from_linear(lin).to("cuda")
+        y_fp8 = fp8(x).float()
+        rel_fp8 = (y_fp8 - y_ref).abs().mean().item() / y_ref.abs().mean().item()
+        assert rel_fp8 < 0.03
+
+        w4 = W4A16Linear.from_linear(lin, group_size=64).to("cuda")
+        y_w4 = w4(x).float()
+        rel_w4 = (y_w4 - y_ref).abs().mean().item() / y_ref.abs().mean().item()
+        assert rel_w4 < 0.08
