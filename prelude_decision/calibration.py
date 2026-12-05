@@ -10,7 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from scipy.optimize import minimize_scalar
+from scipy.optimize import minimize, minimize_scalar
 
 from .head import DecisionHead, DynamicTemperatureHead
 from .metrics import paired_bootstrap, softmax_np, summarize_by_key, summarize_rows, weighted_source_ece
@@ -116,29 +116,30 @@ def fit_lowrank_dynamic_calibrator(
     log_max = math.log(t_max)
     log_t0 = math.log(max(min(init_temp, t_max - 1e-3), t_min + 1e-3))
 
-    w_param = torch.zeros((feats.shape[1],), dtype=torch.float64, requires_grad=True)
-    b_param = torch.tensor(log_t0, dtype=torch.float64, requires_grad=True)
-    opt = torch.optim.LBFGS([w_param, b_param], lr=0.8, max_iter=60, line_search_fn="strong_wolfe")
-
-    def closure() -> torch.Tensor:
-        opt.zero_grad()
-        log_t = torch.clamp(feats_t @ w_param + b_param, log_min, log_max)
+    def obj_and_grad(params_np: np.ndarray) -> tuple[float, np.ndarray]:
+        p_t = torch.tensor(params_np, dtype=torch.float64, requires_grad=True)
+        w_p = p_t[:-1]
+        b_p = p_t[-1]
+        log_t = torch.clamp(feats_t @ w_p + b_p, log_min, log_max)
         temps = torch.exp(log_t)
         scaled = (z_pad / temps.unsqueeze(-1)).masked_fill(~v_mask, -1e9)
         nll_vec = F.cross_entropy(scaled, labels_t, reduction="none")
-        loss = (weights_t * nll_vec).mean() + 0.5 * l2_reg * (w_param * w_param).sum() / max(n, 1)
+        loss = (weights_t * nll_vec).mean() + 0.5 * l2_reg * (w_p * w_p).sum() / max(n, 1)
         loss.backward()
-        return loss
+        assert p_t.grad is not None
+        return float(loss.item()), p_t.grad.detach().numpy().astype(np.float64)
 
-    opt.step(closure)
+    init_params = np.zeros((feats.shape[1] + 1,), dtype=np.float64)
+    init_params[-1] = log_t0
+    res = minimize(obj_and_grad, init_params, method="BFGS", jac=True, options={"maxiter": 80})
     return {
         "mean_h": mean_h,
         "basis": basis,
         "proj_std": proj_std,
         "stats_mean": stats_mean,
         "stats_std": stats_std,
-        "w": w_param.detach().numpy(),
-        "b": float(b_param.detach().item()),
+        "w": res.x[:-1],
+        "b": float(res.x[-1]),
         "t_min": t_min,
         "t_max": t_max,
     }
