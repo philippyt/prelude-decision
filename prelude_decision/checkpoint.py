@@ -109,6 +109,8 @@ def load_checkpoint(
         if target_layers is not None and hasattr(backbone, "layers") and int(target_layers) < len(backbone.layers):
             backbone.layers = torch.nn.ModuleList(list(backbone.layers)[: int(target_layers)])
             backbone.config.num_hidden_layers = int(target_layers)
+            if getattr(backbone.config, "layer_types", None) is not None:
+                backbone.config.layer_types = list(backbone.config.layer_types)[: int(target_layers)]
         lora_meta = meta.get("lora_meta")
         if lora_meta and adapter_file.exists():
             apply_lora(

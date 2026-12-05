@@ -72,6 +72,8 @@ class DecisionModel(nn.Module):
         if max_layers is not None and hasattr(self.lm, "layers"):
             self.lm.layers = nn.ModuleList(list(self.lm.layers)[:max_layers])
             self.lm.config.num_hidden_layers = max_layers
+            if getattr(self.lm.config, "layer_types", None) is not None:
+                self.lm.config.layer_types = list(self.lm.config.layer_types)[:max_layers]
         self.lora_meta: dict[str, Any] | None = None
         if lora_r is not None and lora_r > 0:
             target_map = {

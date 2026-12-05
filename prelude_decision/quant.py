@@ -192,6 +192,8 @@ def save_quantized_checkpoint(
 ) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if getattr(model.lm.config, "layer_types", None) is not None:
+        model.lm.config.layer_types = list(model.lm.config.layer_types)[: int(model.lm.config.num_hidden_layers)]
     model.lm.config.save_pretrained(str(out / "backbone_config"))
     tok.save_pretrained(str(out / "backbone_config"))
     sd = {k: v.detach().cpu() for k, v in model.lm.state_dict().items()}
