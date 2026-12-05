@@ -372,3 +372,59 @@ def cross_validated_calibration_study(
         },
     }
     return report, full_static, full_dynamic
+
+
+def leave_one_source_out_calibration_study(
+    decision_head: DecisionHead,
+    h_decides: torch.Tensor,
+    rows: list[dict[str, Any]],
+    seed: int = 42,
+) -> dict[str, Any]:
+    sources = sorted({str(r.get("source", "unknown")) for r in rows})
+    loso_static_temps = [1.0] * len(rows)
+    loso_svd_temps = [1.0] * len(rows)
+    for src in sources:
+        tr_idx = [i for i, r in enumerate(rows) if str(r.get("source", "unknown")) != src]
+        va_idx = [i for i, r in enumerate(rows) if str(r.get("source", "unknown")) == src]
+        if not tr_idx or not va_idx:
+            continue
+        tr_rows = [rows[i] for i in tr_idx]
+        va_rows = [rows[i] for i in va_idx]
+        t_stat = fit_static_temperature(tr_rows)
+        for i in va_idx:
+            loso_static_temps[i] = t_stat
+        svd_cal = fit_lowrank_dynamic_calibrator(
+            h_decides[tr_idx],
+            tr_rows,
+            init_temp=t_stat,
+            rank=16,
+            l2_reg=25.0,
+            t_min=decision_head.temp_head.t_min,
+            t_max=decision_head.temp_head.t_max,
+        )
+        va_svd = predict_lowrank_dynamic_temperatures(svd_cal, h_decides[va_idx], va_rows)
+        for i, tv in zip(va_idx, va_svd):
+            loso_svd_temps[i] = tv
+
+    raw_rows = apply_temperature_rows(rows, [1.0] * len(rows))
+    shipped_rows = rows
+    static_rows = apply_temperature_rows(rows, loso_static_temps)
+    dynamic_rows = apply_temperature_rows(rows, loso_svd_temps)
+    return {
+        "n": len(rows),
+        "n_sources": len(sources),
+        "arms": {
+            "raw": {**summarize_rows(raw_rows), "weighted_source_ece": weighted_source_ece(raw_rows)},
+            "shipped": {**summarize_rows(shipped_rows), "weighted_source_ece": weighted_source_ece(shipped_rows)},
+            "static_loso": {**summarize_rows(static_rows), "weighted_source_ece": weighted_source_ece(static_rows)},
+            "dynamic_loso": {**summarize_rows(dynamic_rows), "weighted_source_ece": weighted_source_ece(dynamic_rows)},
+        },
+        "dynamic_vs_static_loso": {
+            m: paired_bootstrap(dynamic_rows, static_rows, metric=m, samples=500, seed=seed)
+            for m in ("ece", "brier", "nll", "auto_at_5", "aurc")
+        },
+        "shipped_vs_raw": {
+            m: paired_bootstrap(shipped_rows, raw_rows, metric=m, samples=500, seed=seed)
+            for m in ("ece", "brier", "nll", "auto_at_5", "aurc")
+        },
+    }

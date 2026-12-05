@@ -5,9 +5,10 @@ import random
 
 import torch
 
-from prelude_decision.calibration import cross_validated_calibration_study
+from prelude_decision.calibration import cross_validated_calibration_study, leave_one_source_out_calibration_study
+from prelude_decision.data_v11 import augment_record_v11, make_wrong_injected_twin
 from prelude_decision.head import DecisionHead
-from prelude_decision.metrics import summarize_rows
+from prelude_decision.metrics import risk_coverage_curve, summarize_rows
 
 
 def test_dynamic_temperature_beats_static_on_mixed_task_calibration() -> None:
@@ -64,3 +65,45 @@ def test_metrics_basic() -> None:
     assert m["acc"] == 0.75
     assert 0.0 <= m["ece"] <= 1.0
     assert 0.0 <= m["auto_at_5"] <= 1.0
+    rc = risk_coverage_curve(rows, coverages=(0.5, 1.0))
+    assert rc["err@50"] == 0.0
+    assert rc["err@100"] == 0.25
+
+
+def test_loso_calibration_and_v11_injection_twin() -> None:
+    rng = random.Random(11)
+    torch.manual_seed(11)
+    head = DecisionHead(hidden_size=16, pointer_dim=8, temp_bottleneck=8)
+    h = torch.randn(40, 16)
+    rows = []
+    for i in range(40):
+        src = f"src_{i % 4}"
+        raw = [2.0, -2.0] if i % 5 != 0 else [-1.5, 1.5]
+        p0 = 1.0 / (1.0 + math.exp(-(raw[0] - raw[1])))
+        rows.append(
+            {
+                "record_id": f"r_{i}",
+                "source": src,
+                "task_group": "g0" if i % 2 == 0 else "g1",
+                "label": 0,
+                "raw_logits": raw,
+                "probs": [p0, 1.0 - p0],
+            }
+        )
+    loso = leave_one_source_out_calibration_study(head, h, rows, seed=11)
+    assert loso["n_sources"] == 4
+    assert set(loso["arms"].keys()) == {"raw", "shipped", "static_loso", "dynamic_loso"}
+
+    rec = {
+        "id": "t0",
+        "state": "Norges Bank holdt renten uendret på 4,5 prosent.",
+        "source": "wiki_nb",
+        "task_group": "groundedness",
+        "lang": "nb",
+        "questions": [{"instr": "Velg svar", "options": ["Uendret", "Senket", "Hevet"], "label": 0, "qtype": "choice"}],
+    }
+    aug = augment_record_v11(rec, rng, p_nota=0.0, p_inject=1.0)
+    assert len(aug["state"]) > len(rec["state"])
+    twin = make_wrong_injected_twin(rec, rng)
+    assert twin is not None and twin["state"] != rec["state"]
+    assert ("Senket" in twin["state"]) or ("Hevet" in twin["state"])

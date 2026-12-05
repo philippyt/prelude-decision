@@ -52,6 +52,33 @@ def compute_aurc(confs: np.ndarray, corrects: np.ndarray) -> float:
     return float(np.mean(risks))
 
 
+def risk_coverage_curve(
+    rows: list[dict[str, Any]],
+    coverages: tuple[float, ...] = (0.2, 0.4, 0.6, 0.8, 1.0),
+) -> dict[str, float]:
+    if not rows:
+        return {f"err@{int(c * 100)}": 0.0 for c in coverages}
+    confs = []
+    corrects = []
+    for r in rows:
+        p = np.asarray(r["probs"], dtype=np.float64)
+        p = np.clip(p, 1e-9, 1.0)
+        p = p / np.sum(p)
+        pred = int(np.argmax(p))
+        confs.append(float(p[pred]))
+        corrects.append(1.0 if pred == int(r["label"]) else 0.0)
+    c_arr = np.asarray(confs, dtype=np.float64)
+    y_arr = np.asarray(corrects, dtype=np.float64)
+    order = np.argsort(-c_arr, kind="mergesort")
+    errs = 1.0 - y_arr[order]
+    n = len(rows)
+    out: dict[str, float] = {}
+    for cov in coverages:
+        k = max(1, min(n, int(round(cov * n))))
+        out[f"err@{int(cov * 100)}"] = round(float(np.mean(errs[:k])), 4)
+    return out
+
+
 def summarize_rows(rows: list[dict[str, Any]], n_bins: int = 15) -> dict[str, Any]:
     if not rows:
         return {

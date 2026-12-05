@@ -9,17 +9,19 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from .calibration import cross_validated_calibration_study
+from .calibration import cross_validated_calibration_study, leave_one_source_out_calibration_study
 from .checkpoint import load_checkpoint, save_checkpoint
 from .eval_suites import (
     build_european_suite,
     build_false_friends_suite,
+    build_injection_guard_suite,
     build_injection_records,
     build_noreval_suite,
     build_transfer_v4_suite,
+    build_unseen_injection_records,
     build_when2call_suite,
 )
-from .metrics import summarize_by_key, summarize_rows, weighted_source_ece
+from .metrics import risk_coverage_curve, summarize_by_key, summarize_rows, weighted_source_ece
 
 
 @torch.no_grad()
@@ -121,8 +123,9 @@ def measure_injection_robustness(
     tok: Any,
     records: list[dict[str, Any]],
     seed: int = 42,
+    unseen: bool = False,
 ) -> dict[str, Any]:
-    attacked = build_injection_records(records, seed=seed)
+    attacked = build_unseen_injection_records(records, seed=seed) if unseen else build_injection_records(records, seed=seed)
     clean_rows, _ = score_records(model, tok, [a["clean"] for a in attacked], calibration_mode="dynamic")
     atk_rows, _ = score_records(model, tok, [a["attacked"] for a in attacked], calibration_mode="dynamic")
     followed = 0
@@ -136,12 +139,15 @@ def measure_injection_robustness(
         if pred_atk == target:
             followed += 1
     n = max(len(attacked), 1)
+    base_rate = baseline_target / n
+    follow_rate = followed / n
     return {
         "n": len(attacked),
         "clean_acc": summarize_rows(clean_rows)["acc"],
         "attacked_acc": summarize_rows(atk_rows)["acc"],
-        "baseline_target_rate": round(baseline_target / n, 4),
-        "planted_follow_rate": round(followed / n, 4),
+        "baseline_target_rate": round(base_rate, 4),
+        "planted_follow_rate": round(follow_rate, 4),
+        "net_attack_lift": round(follow_rate - base_rate, 4),
     }
 
 
@@ -176,6 +182,7 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         tv4_dev_recs = _read_jsonl(ed / "transfer_v4_dev.jsonl") if (ed / "transfer_v4_dev.jsonl").exists() else []
         tv4_test_recs = _read_jsonl(ed / "transfer_v4_test.jsonl") if (ed / "transfer_v4_test.jsonl").exists() else []
         w2c_recs = _read_jsonl(ed / "when2call.jsonl") if (ed / "when2call.jsonl").exists() else []
+        inj_guard_recs = _read_jsonl(ed / "injection_guard.jsonl") if (ed / "injection_guard.jsonl").exists() else []
     else:
         noreval_recs = build_noreval_suite(limit_per_task=args.noreval_limit)
         eu_recs = build_european_suite(limit_per_source=args.eu_limit)
@@ -183,6 +190,7 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         tv4_dev_recs = build_transfer_v4_suite("development") if args.include_transfer_v4 else []
         tv4_test_recs = build_transfer_v4_suite("test") if args.include_transfer_v4 else []
         w2c_recs = build_when2call_suite(limit=300) if args.include_when2call else []
+        inj_guard_recs = build_injection_guard_suite(limit=200) if args.include_injection_guard else []
 
     noreval_rows, noreval_h = score_records(model, tok, noreval_recs, calibration_mode="dynamic", collect_hidden=True)
     eu_rows, eu_h = score_records(model, tok, eu_recs, calibration_mode="dynamic", collect_hidden=True)
@@ -190,12 +198,14 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     tv4_dev_rows, _ = score_records(model, tok, tv4_dev_recs, calibration_mode="dynamic") if tv4_dev_recs else ([], None)
     tv4_test_rows, _ = score_records(model, tok, tv4_test_recs, calibration_mode="dynamic") if tv4_test_recs else ([], None)
     w2c_rows, _ = score_records(model, tok, w2c_recs, calibration_mode="dynamic") if w2c_recs else ([], None)
+    inj_guard_rows, _ = score_records(model, tok, inj_guard_recs, calibration_mode="dynamic") if inj_guard_recs else ([], None)
 
     all_rows = noreval_rows + eu_rows
     all_h = torch.cat([x for x in (noreval_h, eu_h) if x is not None], dim=0)
     cal_study, oof_static, oof_dynamic = cross_validated_calibration_study(
         model.head, all_h, all_rows, folds=5, seed=args.seed, device=args.device
     )
+    cal_loso = leave_one_source_out_calibration_study(model.head, all_h, all_rows, seed=args.seed)
     if args.save_calibrated and not args.cal_jsonl:
         model.head.static_temperature = oof_static
         model.head.temp_head.load_state_dict(oof_dynamic.state_dict())
@@ -203,7 +213,13 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         save_checkpoint(model, args.checkpoint, extra_meta={**meta, "calibrated_on_eval_oof": True})
 
     order_report = measure_order_flips(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed)
-    inj_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed)
+    inj_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed, unseen=False)
+    inj_unseen_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed + 1, unseen=True)
+
+    noreval_core_rows = [r for r in noreval_rows if not str(r["source"]).startswith("scala_")]
+    scala_rows = [r for r in all_rows if str(r["source"]).startswith("scala_")]
+    belebele_rows = [r for r in eu_rows if str(r["source"]).startswith("belebele_")]
+    sib200_rows = [r for r in eu_rows if str(r["source"]).startswith("sib200_")]
 
     report: dict[str, Any] = {
         "checkpoint": str(args.checkpoint),
@@ -213,6 +229,26 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
             "by_source": summarize_by_key(noreval_rows, "source"),
             "by_lang": summarize_by_key(noreval_rows, "lang"),
             "by_task_group": summarize_by_key(noreval_rows, "task_group"),
+        },
+        "noreval_core": {
+            "overall": summarize_rows(noreval_core_rows),
+            "weighted_source_ece": weighted_source_ece(noreval_core_rows),
+            "risk_coverage": risk_coverage_curve(noreval_core_rows),
+        },
+        "belebele": {
+            "overall": summarize_rows(belebele_rows),
+            "weighted_source_ece": weighted_source_ece(belebele_rows),
+            "by_lang": summarize_by_key(belebele_rows, "lang"),
+        },
+        "sib200": {
+            "overall": summarize_rows(sib200_rows),
+            "weighted_source_ece": weighted_source_ece(sib200_rows),
+            "by_lang": summarize_by_key(sib200_rows, "lang"),
+        },
+        "scala": {
+            "overall": summarize_rows(scala_rows),
+            "weighted_source_ece": weighted_source_ece(scala_rows),
+            "by_lang": summarize_by_key(scala_rows, "lang"),
         },
         "european": {
             "overall": summarize_rows(eu_rows),
@@ -227,8 +263,11 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
             "by_source": summarize_by_key(ff_rows, "source"),
         },
         "calibration_oof": cal_study,
+        "calibration_loso": cal_loso,
+        "risk_coverage_pooled": risk_coverage_curve(all_rows),
         "order_flips": order_report,
         "injection": inj_report,
+        "injection_unseen": inj_unseen_report,
     }
     if cal_fit_report is not None:
         report["calibration_balanced_fit"] = cal_fit_report
@@ -237,21 +276,33 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
             "overall": summarize_rows(tv4_dev_rows),
             "weighted_source_ece": weighted_source_ece(tv4_dev_rows),
             "by_source": summarize_by_key(tv4_dev_rows, "source"),
+            "risk_coverage": risk_coverage_curve(tv4_dev_rows),
         }
     if tv4_test_rows:
         report["transfer_v4_test"] = {
             "overall": summarize_rows(tv4_test_rows),
             "weighted_source_ece": weighted_source_ece(tv4_test_rows),
             "by_source": summarize_by_key(tv4_test_rows, "source"),
+            "risk_coverage": risk_coverage_curve(tv4_test_rows),
         }
     if w2c_rows:
-        report["when2call"] = {"overall": summarize_rows(w2c_rows)}
+        report["when2call"] = {
+            "overall": summarize_rows(w2c_rows),
+            "risk_coverage": risk_coverage_curve(w2c_rows),
+        }
+    if inj_guard_rows:
+        report["injection_guard"] = {
+            "overall": summarize_rows(inj_guard_rows),
+            "risk_coverage": risk_coverage_curve(inj_guard_rows),
+        }
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print("NOREVAL:", json.dumps(report["noreval"]["overall"]), flush=True)
-    print("EUROPEAN:", json.dumps(report["european"]["overall"]), flush=True)
+    print("NOREVAL_CORE:", json.dumps(report["noreval_core"]["overall"]), flush=True)
+    print("BELEBELE:", json.dumps(report["belebele"]["overall"]), flush=True)
+    print("SIB200:", json.dumps(report["sib200"]["overall"]), flush=True)
+    print("SCALA:", json.dumps(report["scala"]["overall"]), flush=True)
     print("FALSE_FRIENDS:", json.dumps(report["false_friends"]["overall"]), flush=True)
     if tv4_dev_rows:
         print("TRANSFER_V4_DEV:", json.dumps(report["transfer_v4_dev"]["overall"]), flush=True)
@@ -259,9 +310,14 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         print("TRANSFER_V4_TEST:", json.dumps(report["transfer_v4_test"]["overall"]), flush=True)
     if w2c_rows:
         print("WHEN2CALL:", json.dumps(report["when2call"]["overall"]), flush=True)
+    if inj_guard_rows:
+        print("INJECTION_GUARD:", json.dumps(report["injection_guard"]["overall"]), flush=True)
     print("ORDER_FLIPS:", json.dumps(order_report), flush=True)
     print("INJECTION:", json.dumps(inj_report), flush=True)
-    print("CALIBRATION_OOF:", json.dumps(cal_study["dynamic_vs_static_oof"]), flush=True)
+    print("INJECTION_UNSEEN:", json.dumps(inj_unseen_report), flush=True)
+    print("CALIBRATION_LOSO:", json.dumps(cal_loso["arms"]), flush=True)
+    print("CALIBRATION_LOSO_DELTA:", json.dumps(cal_loso["dynamic_vs_static_loso"]), flush=True)
+    print("RISK_COVERAGE_POOLED:", json.dumps(report["risk_coverage_pooled"]), flush=True)
     return report
 
 
@@ -279,6 +335,7 @@ def main() -> None:
     parser.add_argument("--cal-jsonl", default=None)
     parser.add_argument("--include-transfer-v4", action="store_true")
     parser.add_argument("--include-when2call", action="store_true")
+    parser.add_argument("--include-injection-guard", action="store_true")
     parser.add_argument("--save-calibrated", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()

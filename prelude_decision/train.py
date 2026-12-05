@@ -15,6 +15,7 @@ from .calibration import cross_validated_calibration_study
 from .checkpoint import save_checkpoint
 from .data import augment_record, build_training_corpus
 from .data_v1 import augment_record_v1, build_v1_corpus
+from .data_v11 import augment_record_v11, make_wrong_injected_twin
 from .encoder import MAX_BRANCH, MAX_PACKED, MAX_STATE, fits
 from .lora import load_adapter
 from .metrics import summarize_rows
@@ -181,28 +182,59 @@ def train(args: argparse.Namespace) -> Path:
 
         for mb in range(n_batches):
             batch_recs = order[mb * args.batch_size : (mb + 1) * args.batch_size]
-            aug_fn = augment_record_v1 if args.corpus_version == "v1" else augment_record
-            aug_recs = [
-                aug_fn(
-                    r,
-                    rng,
-                    p_nota=args.p_nota,
-                    p_inject=args.p_inject,
-                    shuffle_options=True,
+            aug_recs: list[dict[str, Any]] = []
+            twin_pairs: list[tuple[int, dict[str, Any]]] = []
+            for r in batch_recs:
+                use_pair = (
+                    args.consistency_weight > 0
+                    and args.p_consistency > 0
+                    and r.get("task_group") != "safety"
+                    and rng.random() < args.p_consistency
                 )
-                for r in batch_recs
-            ]
+                p_inj_cur = 0.0 if use_pair else args.p_inject
+                if args.corpus_version == "v11":
+                    aug_r = augment_record_v11(
+                        r,
+                        rng,
+                        p_nota=args.p_nota,
+                        p_inject=p_inj_cur,
+                        shuffle_options=True,
+                    )
+                else:
+                    aug_fn = augment_record_v1 if args.corpus_version == "v1" else augment_record
+                    aug_r = aug_fn(
+                        r,
+                        rng,
+                        p_nota=args.p_nota,
+                        p_inject=p_inj_cur,
+                        shuffle_options=True,
+                    )
+                idx_in_b = len(aug_recs)
+                aug_recs.append(aug_r)
+                if use_pair:
+                    twin = make_wrong_injected_twin(aug_r, rng)
+                    if twin is not None:
+                        twin_pairs.append((idx_in_b, twin))
+            all_batch_recs = aug_recs + [t for _, t in twin_pairs]
             encs = [
                 model.encode(tok, r, max_state=args.max_state, max_branch=args.max_branch, strict=False)
-                for r in aug_recs
+                for r in all_batch_recs
             ]
             logits_batch = model.forward_batch(encs, calibration_mode="raw")
             batch_losses: list[torch.Tensor] = []
-            for rec_i, q_logits in zip(aug_recs, logits_batch):
+            for rec_i, q_logits in zip(aug_recs, logits_batch[: len(aug_recs)]):
                 for q, z in zip(rec_i["questions"], q_logits):
                     batch_losses.append(
                         question_loss(z, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
                     )
+            for pair_pos, (orig_idx, twin_r) in enumerate(twin_pairs):
+                clean_qs = logits_batch[orig_idx]
+                twin_qs = logits_batch[len(aug_recs) + pair_pos]
+                for q, z_clean, z_twin in zip(twin_r["questions"], clean_qs, twin_qs):
+                    p_clean = F.softmax(z_clean.detach(), dim=-1)
+                    kl = F.kl_div(F.log_softmax(z_twin, dim=-1), p_clean, reduction="sum")
+                    ce_twin = question_loss(z_twin, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
+                    batch_losses.append(args.consistency_weight * kl + 0.5 * ce_twin)
             if not batch_losses:
                 continue
             loss = torch.stack(batch_losses).mean() / args.grad_accum
@@ -295,7 +327,9 @@ def main() -> None:
     parser.add_argument("--lora-targets", default="all", choices=["all", "attn", "mlp"])
     parser.add_argument("--pointer-dim", type=int, default=512)
     parser.add_argument("--max-layers", type=int, default=None)
-    parser.add_argument("--corpus-version", default="v1", choices=["v0", "v1"])
+    parser.add_argument("--corpus-version", default="v11", choices=["v0", "v1", "v11"])
+    parser.add_argument("--p-consistency", type=float, default=0.0)
+    parser.add_argument("--consistency-weight", type=float, default=0.5)
     parser.add_argument("--no-option-isolation", action="store_true")
     parser.add_argument("--n-per-source", type=int, default=600)
     parser.add_argument("--val-per-source", type=int, default=80)

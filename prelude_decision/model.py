@@ -393,6 +393,37 @@ class DecisionModel(nn.Module):
             "prefix": prefix or new_prefix,
         }
 
+    @torch.no_grad()
+    def predict_batch(
+        self,
+        encs: list[dict[str, Any]],
+        calibration_modes: list[str] | None = None,
+        return_evidences: list[bool] | None = None,
+        evidence_top_ks: list[int] | None = None,
+    ) -> list[dict[str, Any]]:
+        if not encs:
+            return []
+        modes = calibration_modes or ["dynamic"] * len(encs)
+        ev_flags = return_evidences or [False] * len(encs)
+        top_ks = evidence_top_ks or [3] * len(encs)
+        hs = self.hidden_batch(encs)
+        out: list[dict[str, Any]] = []
+        for b, enc in enumerate(encs):
+            h = hs[b, : len(enc["ids"])]
+            logits_list, temps, ev = self._readout_with_meta(
+                h, enc, modes[b], ev_flags[b], top_ks[b]
+            )
+            out.append(
+                {
+                    "probs": [F.softmax(z, dim=-1).cpu().tolist() for z in logits_list],
+                    "logits": [z.cpu().tolist() for z in logits_list],
+                    "temperatures": temps,
+                    "evidence": ev,
+                    "prefix": None,
+                }
+            )
+        return out
+
     def trainable_parameters(self) -> list[nn.Parameter]:
         return [p for p in self.parameters() if p.requires_grad]
 
