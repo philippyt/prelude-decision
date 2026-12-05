@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import json
 import os
 import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -14,7 +16,7 @@ import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException
 
-from .api import SystemOneRequest, output_tokens, prepare_request, to_answers, to_record
+from .api import SystemOneRequest, prepare_request, to_answers, to_record
 from .attribution import spans_from_token_scores
 from .checkpoint import load_checkpoint
 from .encoder import ContextOverflow
@@ -70,6 +72,7 @@ class DynamicMicroBatcher:
         self.max_batch_wait_s = max(0.0, float(max_batch_wait_ms) / 1000.0)
         self._queue: asyncio.Queue[tuple[SystemOneRequest, dict[str, Any], asyncio.Future[tuple[dict[str, Any], bool, int, bool]]]] | None = None
         self._worker: asyncio.Task[None] | None = None
+        self._gpu_exec = ThreadPoolExecutor(max_workers=1)
 
     def _ensure_started(self) -> None:
         if self._queue is None:
@@ -85,6 +88,7 @@ class DynamicMicroBatcher:
             except asyncio.CancelledError:
                 pass
         self._worker = None
+        self._gpu_exec.shutdown(wait=False)
 
     def _admit_sync(self, req: SystemOneRequest) -> tuple[dict[str, Any], Any]:
         prepared = prepare_request(req, enable_date_facts=self.enable_date_facts)
@@ -128,7 +132,7 @@ class DynamicMicroBatcher:
             "usage": {
                 "input_tokens": len(enc["ids"]),
                 "state_tokens": ls,
-                "output_tokens": output_tokens(self.tok, answers),
+                "output_tokens": max(1, len(json.dumps(answers, ensure_ascii=False)) // 4),
                 "prefix_cache_hit": cache_hit,
                 "batch_size": batch_size,
                 "latency_ms": elapsed_ms,
@@ -137,15 +141,14 @@ class DynamicMicroBatcher:
 
     async def submit(self, req: SystemOneRequest) -> dict[str, Any]:
         t_sub = time.perf_counter()
-        enc, meta = await asyncio.to_thread(self._admit_sync, req)
+        enc, meta = self._admit_sync(req)
         self._ensure_started()
         assert self._queue is not None
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[tuple[dict[str, Any], bool, int, bool]] = loop.create_future()
         await self._queue.put((req, enc, fut))
         res, cache_hit, batch_size, deferred_ev = await fut
-        return await asyncio.to_thread(
-            self._finalize_sync,
+        return self._finalize_sync(
             req,
             enc,
             meta,
@@ -231,7 +234,8 @@ class DynamicMicroBatcher:
                         batch.append(nxt)
                     except asyncio.TimeoutError:
                         break
-            resolved = await asyncio.to_thread(self._execute_gpu_batch, batch)
+            loop = asyncio.get_running_loop()
+            resolved = await loop.run_in_executor(self._gpu_exec, self._execute_gpu_batch, batch)
             for fut, payload, exc in resolved:
                 if fut.done():
                     continue
@@ -314,6 +318,7 @@ def create_app(
 
 
 def _warmup_compiled(model: DecisionModel, tok: Any) -> None:
+    torch._dynamo.config.cache_size_limit = 64
     sample = SystemOneRequest(
         state="Warmup request for compiled backbone layers.",
         questions={
@@ -326,7 +331,7 @@ def _warmup_compiled(model: DecisionModel, tok: Any) -> None:
     )
     rec, _ = to_record(prepare_request(sample))
     enc = model.admit(tok, rec)
-    for bsz in (1, 8):
+    for bsz in (1, 2, 8, 16):
         _ = model.predict_batch([enc] * bsz, ["dynamic"] * bsz, [False] * bsz, [3] * bsz)
     if torch.cuda.is_available():
         torch.cuda.synchronize()
