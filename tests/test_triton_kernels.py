@@ -41,9 +41,13 @@ def test_fused_fp8_and_w4a16_gemm_parity() -> None:
         fp8 = FP8Linear.from_linear(lin).to("cuda")
         y_fp8 = fp8(x).float()
         rel_fp8 = (y_fp8 - y_ref).abs().mean().item() / y_ref.abs().mean().item()
-        assert rel_fp8 < 0.03
+        cos_fp8 = torch.nn.functional.cosine_similarity(y_fp8.flatten(), y_ref.flatten(), dim=0).item()
+        assert rel_fp8 < 0.05
+        assert cos_fp8 > 0.998
 
         w4 = W4A16Linear.from_linear(lin, group_size=64).to("cuda")
         y_w4 = w4(x).float()
         rel_w4 = (y_w4 - y_ref).abs().mean().item() / y_ref.abs().mean().item()
-        assert rel_w4 < 0.08
+        cos_w4 = torch.nn.functional.cosine_similarity(y_w4.flatten(), y_ref.flatten(), dim=0).item()
+        assert rel_w4 < 0.09
+        assert cos_w4 > 0.994

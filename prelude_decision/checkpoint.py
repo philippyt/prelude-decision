@@ -105,9 +105,10 @@ def load_checkpoint(
     else:
         tok = load_tokenizer(base_model)
         backbone = AutoModel.from_pretrained(base_model, dtype=dtype, attn_implementation=attn)
-        if max_layers is not None and hasattr(backbone, "layers"):
-            backbone.layers = torch.nn.ModuleList(list(backbone.layers)[:max_layers])
-            backbone.config.num_hidden_layers = max_layers
+        target_layers = max_layers if max_layers is not None else meta.get("num_hidden_layers")
+        if target_layers is not None and hasattr(backbone, "layers") and int(target_layers) < len(backbone.layers):
+            backbone.layers = torch.nn.ModuleList(list(backbone.layers)[: int(target_layers)])
+            backbone.config.num_hidden_layers = int(target_layers)
         lora_meta = meta.get("lora_meta")
         if lora_meta and adapter_file.exists():
             apply_lora(

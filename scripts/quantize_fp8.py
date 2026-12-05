@@ -45,9 +45,13 @@ def main() -> None:
         ed = Path(args.eval_dir)
         recs = [json.loads(l) for l in (ed / "noreval.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
         recs += [json.loads(l) for l in (ed / "european.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        tv4_path = ed / "transfer_v4_test.jsonl"
+        tv4_recs = [json.loads(l) for l in tv4_path.read_text(encoding="utf-8").splitlines() if l.strip()] if tv4_path.exists() else []
     else:
         recs = build_noreval_suite(limit_per_task=args.eval_limit) + build_european_suite(limit_per_source=args.eval_limit)
+        tv4_recs = []
     rows, _ = score_records(qmodel, qtok, recs, calibration_mode="dynamic")
+    tv4_rows, _ = score_records(qmodel, qtok, tv4_recs, calibration_mode="dynamic") if tv4_recs else ([], None)
     gib = sum(f.stat().st_size for f in Path(out).rglob("*") if f.is_file()) / (1024**3)
     vram = torch.cuda.memory_allocated() / (1024**3) if torch.cuda.is_available() else 0.0
     summary = {
@@ -59,6 +63,8 @@ def main() -> None:
         "metrics": summarize_rows(rows),
         "weighted_source_ece": weighted_source_ece(rows),
     }
+    if tv4_rows:
+        summary["transfer_v4_test"] = summarize_rows(tv4_rows)
     (Path(out) / "quant_eval.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2), flush=True)
 

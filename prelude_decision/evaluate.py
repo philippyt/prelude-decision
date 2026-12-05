@@ -16,6 +16,8 @@ from .eval_suites import (
     build_false_friends_suite,
     build_injection_records,
     build_noreval_suite,
+    build_transfer_v4_suite,
+    build_when2call_suite,
 )
 from .metrics import summarize_by_key, summarize_rows, weighted_source_ece
 
@@ -143,40 +145,67 @@ def measure_injection_robustness(
     }
 
 
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
 def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
     model, tok, meta = load_checkpoint(args.checkpoint, device=args.device, dtype=dtype, max_layers=args.max_layers)
 
+    if args.cal_jsonl:
+        cal_recs = _read_jsonl(Path(args.cal_jsonl))
+        cal_rows, cal_h = score_records(model, tok, cal_recs, calibration_mode="raw", collect_hidden=True)
+        if cal_h is not None and cal_rows:
+            cal_fit_report, full_static, full_dynamic = cross_validated_calibration_study(
+                model.head, cal_h, cal_rows, folds=5, seed=args.seed, device=args.device
+            )
+            model.head.static_temperature = full_static
+            model.head.temp_head.load_state_dict(full_dynamic.state_dict())
+            model.head.dynamic_enabled = True
+            if args.save_calibrated:
+                save_checkpoint(model, args.checkpoint, extra_meta={**meta, "calibrated_on_balanced_val": True})
+    else:
+        cal_fit_report = None
+
     if args.eval_dir:
         ed = Path(args.eval_dir)
-        noreval_recs = [json.loads(l) for l in (ed / "noreval.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-        eu_recs = [json.loads(l) for l in (ed / "european.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-        ff_recs = [json.loads(l) for l in (ed / "false_friends.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        noreval_recs = _read_jsonl(ed / "noreval.jsonl")
+        eu_recs = _read_jsonl(ed / "european.jsonl")
+        ff_recs = _read_jsonl(ed / "false_friends.jsonl")
+        tv4_dev_recs = _read_jsonl(ed / "transfer_v4_dev.jsonl") if (ed / "transfer_v4_dev.jsonl").exists() else []
+        tv4_test_recs = _read_jsonl(ed / "transfer_v4_test.jsonl") if (ed / "transfer_v4_test.jsonl").exists() else []
+        w2c_recs = _read_jsonl(ed / "when2call.jsonl") if (ed / "when2call.jsonl").exists() else []
     else:
         noreval_recs = build_noreval_suite(limit_per_task=args.noreval_limit)
         eu_recs = build_european_suite(limit_per_source=args.eu_limit)
         ff_recs = build_false_friends_suite()
+        tv4_dev_recs = build_transfer_v4_suite("development") if args.include_transfer_v4 else []
+        tv4_test_recs = build_transfer_v4_suite("test") if args.include_transfer_v4 else []
+        w2c_recs = build_when2call_suite(limit=300) if args.include_when2call else []
 
     noreval_rows, noreval_h = score_records(model, tok, noreval_recs, calibration_mode="dynamic", collect_hidden=True)
     eu_rows, eu_h = score_records(model, tok, eu_recs, calibration_mode="dynamic", collect_hidden=True)
     ff_rows, _ = score_records(model, tok, ff_recs, calibration_mode="dynamic", collect_hidden=False)
+    tv4_dev_rows, _ = score_records(model, tok, tv4_dev_recs, calibration_mode="dynamic") if tv4_dev_recs else ([], None)
+    tv4_test_rows, _ = score_records(model, tok, tv4_test_recs, calibration_mode="dynamic") if tv4_test_recs else ([], None)
+    w2c_rows, _ = score_records(model, tok, w2c_recs, calibration_mode="dynamic") if w2c_recs else ([], None)
 
     all_rows = noreval_rows + eu_rows
     all_h = torch.cat([x for x in (noreval_h, eu_h) if x is not None], dim=0)
-    cal_study, full_static, full_dynamic = cross_validated_calibration_study(
+    cal_study, oof_static, oof_dynamic = cross_validated_calibration_study(
         model.head, all_h, all_rows, folds=5, seed=args.seed, device=args.device
     )
-
-    if args.save_calibrated:
-        model.head.static_temperature = full_static
-        model.head.temp_head.load_state_dict(full_dynamic.state_dict())
+    if args.save_calibrated and not args.cal_jsonl:
+        model.head.static_temperature = oof_static
+        model.head.temp_head.load_state_dict(oof_dynamic.state_dict())
         model.head.dynamic_enabled = True
         save_checkpoint(model, args.checkpoint, extra_meta={**meta, "calibrated_on_eval_oof": True})
 
     order_report = measure_order_flips(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed)
     inj_report = measure_injection_robustness(model, tok, (noreval_recs + eu_recs)[: args.stress_limit], seed=args.seed)
 
-    report = {
+    report: dict[str, Any] = {
         "checkpoint": str(args.checkpoint),
         "noreval": {
             "overall": summarize_rows(noreval_rows),
@@ -201,12 +230,35 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         "order_flips": order_report,
         "injection": inj_report,
     }
+    if cal_fit_report is not None:
+        report["calibration_balanced_fit"] = cal_fit_report
+    if tv4_dev_rows:
+        report["transfer_v4_dev"] = {
+            "overall": summarize_rows(tv4_dev_rows),
+            "weighted_source_ece": weighted_source_ece(tv4_dev_rows),
+            "by_source": summarize_by_key(tv4_dev_rows, "source"),
+        }
+    if tv4_test_rows:
+        report["transfer_v4_test"] = {
+            "overall": summarize_rows(tv4_test_rows),
+            "weighted_source_ece": weighted_source_ece(tv4_test_rows),
+            "by_source": summarize_by_key(tv4_test_rows, "source"),
+        }
+    if w2c_rows:
+        report["when2call"] = {"overall": summarize_rows(w2c_rows)}
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("NOREVAL:", json.dumps(report["noreval"]["overall"]), flush=True)
     print("EUROPEAN:", json.dumps(report["european"]["overall"]), flush=True)
     print("FALSE_FRIENDS:", json.dumps(report["false_friends"]["overall"]), flush=True)
+    if tv4_dev_rows:
+        print("TRANSFER_V4_DEV:", json.dumps(report["transfer_v4_dev"]["overall"]), flush=True)
+    if tv4_test_rows:
+        print("TRANSFER_V4_TEST:", json.dumps(report["transfer_v4_test"]["overall"]), flush=True)
+    if w2c_rows:
+        print("WHEN2CALL:", json.dumps(report["when2call"]["overall"]), flush=True)
     print("ORDER_FLIPS:", json.dumps(order_report), flush=True)
     print("INJECTION:", json.dumps(inj_report), flush=True)
     print("CALIBRATION_OOF:", json.dumps(cal_study["dynamic_vs_static_oof"]), flush=True)
@@ -224,6 +276,9 @@ def main() -> None:
     parser.add_argument("--eu-limit", type=int, default=150)
     parser.add_argument("--stress-limit", type=int, default=200)
     parser.add_argument("--eval-dir", default=None)
+    parser.add_argument("--cal-jsonl", default=None)
+    parser.add_argument("--include-transfer-v4", action="store_true")
+    parser.add_argument("--include-when2call", action="store_true")
     parser.add_argument("--save-calibrated", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()

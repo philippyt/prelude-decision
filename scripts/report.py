@@ -28,7 +28,9 @@ def build_markdown(
         lines.append("")
         lines.append("| Suite | N | Acc | Brier | NLL | ECE | Src-ECE | Auto@5 | AURC |")
         lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for name in ("noreval", "european", "false_friends"):
+        for name in ("noreval", "european", "false_friends", "transfer_v4_dev", "transfer_v4_test", "when2call"):
+            if name not in eval_rep:
+                continue
             sec = eval_rep[name]
             m = sec["overall"]
             sece = sec.get("weighted_source_ece", m["ece"])

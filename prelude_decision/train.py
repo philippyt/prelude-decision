@@ -14,7 +14,9 @@ import torch.nn.functional as F
 from .calibration import cross_validated_calibration_study
 from .checkpoint import save_checkpoint
 from .data import augment_record, build_training_corpus
+from .data_v1 import augment_record_v1, build_v1_corpus
 from .encoder import MAX_BRANCH, MAX_PACKED, MAX_STATE, fits
+from .lora import load_adapter
 from .metrics import summarize_rows
 from .model import DEFAULT_BASE_MODEL, DecisionModel, load_tokenizer
 
@@ -90,6 +92,12 @@ def train(args: argparse.Namespace) -> Path:
     if args.train_jsonl and args.val_jsonl:
         train_recs = [json.loads(line) for line in Path(args.train_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
         val_recs = [json.loads(line) for line in Path(args.val_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+    elif args.corpus_version == "v1":
+        train_recs, val_recs = build_v1_corpus(
+            n_per_source=args.n_per_source,
+            val_per_source=args.val_per_source,
+            seed=args.seed,
+        )
     else:
         train_recs, val_recs = build_training_corpus(
             n_per_source=args.n_per_source,
@@ -119,6 +127,7 @@ def train(args: argparse.Namespace) -> Path:
         pointer_dim=args.pointer_dim,
         option_isolation=not args.no_option_isolation,
         dtype=dtype,
+        max_layers=args.max_layers,
     )
     if args.gradient_checkpointing and hasattr(model.lm, "gradient_checkpointing_enable"):
         model.lm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -172,8 +181,9 @@ def train(args: argparse.Namespace) -> Path:
 
         for mb in range(n_batches):
             batch_recs = order[mb * args.batch_size : (mb + 1) * args.batch_size]
+            aug_fn = augment_record_v1 if args.corpus_version == "v1" else augment_record
             aug_recs = [
-                augment_record(
+                aug_fn(
                     r,
                     rng,
                     p_nota=args.p_nota,
@@ -231,8 +241,8 @@ def train(args: argparse.Namespace) -> Path:
                     with log_path.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(val_log) + "\n")
                     print(json.dumps(val_log), flush=True)
-                    if val_m["nll"] < best_score:
-                        best_score = val_m["nll"]
+                    if val_m["brier"] < best_score:
+                        best_score = val_m["brier"]
                         save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
                     model.train()
 
@@ -242,11 +252,21 @@ def train(args: argparse.Namespace) -> Path:
         with log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(val_log) + "\n")
         print(json.dumps(val_log), flush=True)
-        if val_m["nll"] < best_score:
-            best_score = val_m["nll"]
+        if val_m["brier"] < best_score:
+            best_score = val_m["brier"]
             save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
 
     save_checkpoint(model, out_dir / "last", extra_meta={"step": global_step})
+
+    best_step = global_step
+    if (best_dir / "adapter.safetensors").exists() and (best_dir / "head.pt").exists():
+        load_adapter(model.lm, best_dir / "adapter.safetensors")
+        best_head = torch.load(best_dir / "head.pt", map_location="cpu", weights_only=True)
+        model.head.load_state_dict(best_head["state_dict"])
+        model.head.to(device=model.device, dtype=torch.float32)
+        if (best_dir / "meta.json").exists():
+            best_meta = json.loads((best_dir / "meta.json").read_text(encoding="utf-8"))
+            best_step = int(best_meta.get("best_step", global_step))
 
     val_rows, val_h = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch, collect_hidden=True)
     if val_h is not None and val_rows:
@@ -257,7 +277,7 @@ def train(args: argparse.Namespace) -> Path:
         model.head.temp_head.load_state_dict(full_dynamic.state_dict())
         model.head.dynamic_enabled = True
         (out_dir / "val_calibration.json").write_text(json.dumps(cal_report, indent=2), encoding="utf-8")
-        save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_calibration": cal_report["arms"]})
+        save_checkpoint(model, best_dir, extra_meta={"best_step": best_step, "val_calibration": cal_report["arms"]})
         print("CALIBRATION_SUMMARY:", json.dumps(cal_report["dynamic_vs_static_oof"]), flush=True)
 
     return best_dir
@@ -274,6 +294,8 @@ def main() -> None:
     parser.add_argument("--lora-dropout", type=float, default=0.05)
     parser.add_argument("--lora-targets", default="all", choices=["all", "attn", "mlp"])
     parser.add_argument("--pointer-dim", type=int, default=512)
+    parser.add_argument("--max-layers", type=int, default=None)
+    parser.add_argument("--corpus-version", default="v1", choices=["v0", "v1"])
     parser.add_argument("--no-option-isolation", action="store_true")
     parser.add_argument("--n-per-source", type=int, default=600)
     parser.add_argument("--val-per-source", type=int, default=80)
