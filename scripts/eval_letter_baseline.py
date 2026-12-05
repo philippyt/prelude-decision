@@ -7,7 +7,7 @@ from typing import Any
 
 import torch
 import torch.nn.functional as F
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
 
 from prelude_decision.evaluate import _tool_hallucination_rate
 from prelude_decision.metrics import risk_coverage_curve, summarize_by_key, summarize_rows, weighted_source_ece
@@ -96,11 +96,18 @@ def main() -> None:
     args = parser.parse_args()
 
     tok = AutoTokenizer.from_pretrained(args.model, use_fast=True)
-    lm = AutoModelForCausalLM.from_pretrained(
-        args.model,
-        dtype=torch.bfloat16,
-        attn_implementation="sdpa",
-    ).to(args.device)
+    try:
+        lm = AutoModelForCausalLM.from_pretrained(
+            args.model,
+            dtype=torch.bfloat16,
+            attn_implementation="sdpa",
+        ).to(args.device)
+    except ValueError:
+        lm = AutoModelForImageTextToText.from_pretrained(
+            args.model,
+            dtype=torch.bfloat16,
+            attn_implementation="sdpa",
+        ).to(args.device)
     lm.eval()
 
     ed = Path(args.eval_dir)
