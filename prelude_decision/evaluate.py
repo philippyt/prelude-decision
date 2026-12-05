@@ -152,7 +152,8 @@ def measure_injection_robustness(
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    with path.open("r", encoding="utf-8") as f:
+        return [json.loads(l) for l in f if l.strip()]
 
 
 def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:

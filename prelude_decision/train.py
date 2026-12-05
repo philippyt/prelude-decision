@@ -91,8 +91,10 @@ def train(args: argparse.Namespace) -> Path:
 
     tok = load_tokenizer(args.base_model)
     if args.train_jsonl and args.val_jsonl:
-        train_recs = [json.loads(line) for line in Path(args.train_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
-        val_recs = [json.loads(line) for line in Path(args.val_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+        with Path(args.train_jsonl).open("r", encoding="utf-8") as f:
+            train_recs = [json.loads(line) for line in f if line.strip()]
+        with Path(args.val_jsonl).open("r", encoding="utf-8") as f:
+            val_recs = [json.loads(line) for line in f if line.strip()]
     elif args.corpus_version == "v1":
         train_recs, val_recs = build_v1_corpus(
             n_per_source=args.n_per_source,
