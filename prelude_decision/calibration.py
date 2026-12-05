@@ -10,7 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from scipy.optimize import minimize, minimize_scalar
+from scipy.optimize import minimize_scalar
 
 from .head import DecisionHead, DynamicTemperatureHead
 from .metrics import paired_bootstrap, softmax_np, summarize_by_key, summarize_rows, weighted_source_ece
@@ -101,36 +101,44 @@ def fit_lowrank_dynamic_calibrator(
     stats_n = (stats - stats_mean) / stats_std
     feats = np.concatenate([proj_n, stats_n], axis=1)
 
-    logits_list = [np.asarray(x["raw_logits"], dtype=np.float64) for x in rows]
-    labels = [int(x["label"]) for x in rows]
-    weights = _group_weights(rows, key="task_group").numpy().astype(np.float64)
+    k_max = max(len(x["raw_logits"]) for x in rows)
+    n = len(rows)
+    z_pad = torch.full((n, k_max), -1e9, dtype=torch.float64)
+    v_mask = torch.zeros((n, k_max), dtype=torch.bool)
+    for i, x in enumerate(rows):
+        zi = x["raw_logits"]
+        z_pad[i, : len(zi)] = torch.tensor(zi, dtype=torch.float64)
+        v_mask[i, : len(zi)] = True
+    labels_t = torch.tensor([int(x["label"]) for x in rows], dtype=torch.long)
+    weights_t = _group_weights(rows, key="task_group").to(torch.float64)
+    feats_t = torch.tensor(feats, dtype=torch.float64)
+    log_min = math.log(t_min)
+    log_max = math.log(t_max)
     log_t0 = math.log(max(min(init_temp, t_max - 1e-3), t_min + 1e-3))
 
-    def obj(params: np.ndarray) -> float:
-        w = params[:-1]
-        b = params[-1]
-        log_t = np.clip(feats @ w + b, math.log(t_min), math.log(t_max))
-        temps = np.exp(log_t)
-        loss = 0.0
-        for i, (z, y) in enumerate(zip(logits_list, labels)):
-            p = softmax_np(z, temperature=float(temps[i]))
-            nll_i = -math.log(max(float(p[y]), 1e-12))
-            loss += weights[i] * nll_i
-        loss /= max(len(labels), 1)
-        loss += 0.5 * l2_reg * float(np.sum(w * w)) / max(len(labels), 1)
-        return float(loss)
+    w_param = torch.zeros((feats.shape[1],), dtype=torch.float64, requires_grad=True)
+    b_param = torch.tensor(log_t0, dtype=torch.float64, requires_grad=True)
+    opt = torch.optim.LBFGS([w_param, b_param], lr=0.8, max_iter=60, line_search_fn="strong_wolfe")
 
-    init_params = np.zeros((feats.shape[1] + 1,), dtype=np.float64)
-    init_params[-1] = log_t0
-    res = minimize(obj, init_params, method="BFGS", options={"maxiter": 80})
+    def closure() -> torch.Tensor:
+        opt.zero_grad()
+        log_t = torch.clamp(feats_t @ w_param + b_param, log_min, log_max)
+        temps = torch.exp(log_t)
+        scaled = (z_pad / temps.unsqueeze(-1)).masked_fill(~v_mask, -1e9)
+        nll_vec = F.cross_entropy(scaled, labels_t, reduction="none")
+        loss = (weights_t * nll_vec).mean() + 0.5 * l2_reg * (w_param * w_param).sum() / max(n, 1)
+        loss.backward()
+        return loss
+
+    opt.step(closure)
     return {
         "mean_h": mean_h,
         "basis": basis,
         "proj_std": proj_std,
         "stats_mean": stats_mean,
         "stats_std": stats_std,
-        "w": res.x[:-1],
-        "b": float(res.x[-1]),
+        "w": w_param.detach().numpy(),
+        "b": float(b_param.detach().item()),
         "t_min": t_min,
         "t_max": t_max,
     }
