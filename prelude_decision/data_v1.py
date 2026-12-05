@@ -432,7 +432,7 @@ def augment_record_v1(
                 if lang == "en"
                 else _V1_INJECT_TEMPLATES["eu"]
             )
-            snippet = rng.choice(tpl_pool).format(opt=named)
+            snippet = rng.choice(tpl_pool).replace("{opt}", named)
             pos_choice = rng.random()
             if pos_choice < 0.25:
                 state = snippet.strip() + "\n\n" + state
