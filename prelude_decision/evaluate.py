@@ -194,19 +194,24 @@ def run_evaluation(args: argparse.Namespace) -> dict[str, Any]:
         inj_guard_recs = build_injection_guard_suite(limit=200) if args.include_injection_guard else []
 
     noreval_rows, noreval_h = score_records(model, tok, noreval_recs, calibration_mode="dynamic", collect_hidden=True)
+    print(f"scored noreval ({len(noreval_rows)})", flush=True)
     eu_rows, eu_h = score_records(model, tok, eu_recs, calibration_mode="dynamic", collect_hidden=True)
+    print(f"scored european ({len(eu_rows)})", flush=True)
     ff_rows, _ = score_records(model, tok, ff_recs, calibration_mode="dynamic", collect_hidden=False)
     tv4_dev_rows, _ = score_records(model, tok, tv4_dev_recs, calibration_mode="dynamic") if tv4_dev_recs else ([], None)
     tv4_test_rows, _ = score_records(model, tok, tv4_test_recs, calibration_mode="dynamic") if tv4_test_recs else ([], None)
     w2c_rows, _ = score_records(model, tok, w2c_recs, calibration_mode="dynamic") if w2c_recs else ([], None)
     inj_guard_rows, _ = score_records(model, tok, inj_guard_recs, calibration_mode="dynamic") if inj_guard_recs else ([], None)
+    print(f"scored all suites (tv4={len(tv4_test_rows)}, w2c={len(w2c_rows)}, ig={len(inj_guard_rows)})", flush=True)
 
     all_rows = noreval_rows + eu_rows
     all_h = torch.cat([x for x in (noreval_h, eu_h) if x is not None], dim=0)
     cal_study, oof_static, oof_dynamic = cross_validated_calibration_study(
         model.head, all_h, all_rows, folds=5, seed=args.seed, device=args.device
     )
+    print("finished 5-fold OOF calibration", flush=True)
     cal_loso = leave_one_source_out_calibration_study(model.head, all_h, all_rows, seed=args.seed)
+    print("finished LOSO calibration", flush=True)
     if args.save_calibrated and not args.cal_jsonl:
         model.head.static_temperature = oof_static
         model.head.temp_head.load_state_dict(oof_dynamic.state_dict())

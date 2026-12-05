@@ -80,12 +80,18 @@ def fit_lowrank_dynamic_calibrator(
     t_min: float = 0.25,
     t_max: float = 4.0,
 ) -> dict[str, Any]:
-    h_np = h_decides.detach().cpu().float().numpy().astype(np.float64)
-    mean_h = h_np.mean(axis=0, keepdims=True)
-    hc = h_np - mean_h
-    _, _, vt = np.linalg.svd(hc, full_matrices=False)
-    r = min(rank, vt.shape[0])
-    basis = vt[:r]
+    h_t = h_decides.detach().cpu().float()
+    mean_t = h_t.mean(dim=0, keepdim=True)
+    hc_t = h_t - mean_t
+    r = min(rank, hc_t.shape[0], hc_t.shape[1])
+    if min(hc_t.shape) > r + 8:
+        _, _, v_t = torch.svd_lowrank(hc_t, q=min(r + 8, min(hc_t.shape)), niter=4)
+        basis = v_t[:, :r].T.numpy().astype(np.float64)
+    else:
+        _, _, vt = np.linalg.svd(hc_t.numpy().astype(np.float64), full_matrices=False)
+        basis = vt[:r]
+    mean_h = mean_t.numpy().astype(np.float64)
+    hc = hc_t.numpy().astype(np.float64)
     proj = hc @ basis.T
     proj_std = proj.std(axis=0, keepdims=True) + 1e-6
     proj_n = proj / proj_std
