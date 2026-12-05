@@ -327,12 +327,32 @@ def build_transfer_v4_suite(split: str = "test") -> list[dict[str, Any]]:
     return out
 
 
-def build_when2call_suite(limit: int = 300) -> list[dict[str, Any]]:
-    rows = _sample_stream("nvidia/When2Call", "test", "mcq", limit)
+def build_when2call_suite(limit: int = 300, seed: int = 42) -> list[dict[str, Any]]:
+    ds = load_dataset("nvidia/When2Call", "test", split="mcq")
+    by_cls: dict[str, list[dict[str, Any]]] = {}
+    for row in ds:
+        key = str(row.get("correct_answer", "")).strip()
+        by_cls.setdefault(key, []).append(dict(row))
+    rng = random.Random(seed)
+    per_cls = max(1, limit // max(len(by_cls), 1))
+    picked: list[dict[str, Any]] = []
+    for key in sorted(by_cls):
+        items = by_cls[key]
+        rng.shuffle(items)
+        picked.extend(items[:per_cls])
+    rng.shuffle(picked)
     out: list[dict[str, Any]] = []
-    for i, r in enumerate(rows):
+    instr = (
+        "Choose the valid assistant action given the user request and Available tools: "
+        "'tool_call' only if a matching tool and all required parameters exist in Available tools; "
+        "'request_for_info' if a matching tool exists but required parameters are missing; "
+        "'cannot_answer' if no available tool can fulfill the request; "
+        "'direct' if answerable directly without tools."
+    )
+    for i, r in enumerate(picked):
         q = str(r.get("question", "")).strip()
-        tools = str(r.get("tools", "")).strip()
+        raw_tools = r.get("tools") or []
+        tools_str = "\n".join(str(t) for t in raw_tools) if isinstance(raw_tools, list) else str(raw_tools)
         ans_map = r.get("answers") or {}
         correct_key = str(r.get("correct_answer", "")).strip()
         if not q or not isinstance(ans_map, dict) or correct_key not in ans_map:
@@ -341,12 +361,12 @@ def build_when2call_suite(limit: int = 300) -> list[dict[str, Any]]:
         if correct_key not in keys or len(keys) < 2:
             continue
         opts = [f"{k}: {str(ans_map[k])[:260]}" for k in keys]
-        state = f"User request: {q}\n\nAvailable tools:\n{tools[:2200]}"
+        state = f"User request: {q}\n\nAvailable tools:\n{tools_str[:3200]}"
         out.append(
             _make_record(
                 f"when2call_{i}",
                 state,
-                "Choose the correct action for the assistant given the request and available tools.",
+                instr,
                 opts,
                 keys.index(correct_key),
                 "when2call",
