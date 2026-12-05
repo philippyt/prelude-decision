@@ -22,7 +22,32 @@ def _fp8_tensorcore_supported() -> bool:
 if _HAS_TRITON:
 
     @triton.jit
-    def _quantize_fp8_rowwise_kernel(
+    def _quantize_fp8_rowwise_singlepass_kernel(
+        x_ptr,
+        q_ptr,
+        s_ptr,
+        stride_xm,
+        stride_qm,
+        M,
+        K: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        cols = tl.arange(0, BLOCK_K)
+        mask = cols < K
+        if row >= M:
+            tl.store(s_ptr + row, 1.0)
+            tl.store(q_ptr + row * stride_qm + cols, tl.zeros((BLOCK_K,), dtype=tl.float8e4nv), mask=mask)
+            return
+        xv = tl.load(x_ptr + row * stride_xm + cols, mask=mask, other=0.0).to(tl.float32)
+        max_val = tl.max(tl.abs(xv), axis=0)
+        scale = tl.maximum(max_val / 448.0, 1e-8)
+        tl.store(s_ptr + row, scale)
+        qv = tl.clamp(xv * (1.0 / scale), -448.0, 448.0).to(tl.float8e4nv)
+        tl.store(q_ptr + row * stride_qm + cols, qv, mask=mask)
+
+    @triton.jit
+    def _quantize_fp8_rowwise_multipass_kernel(
         x_ptr,
         q_ptr,
         s_ptr,
@@ -34,6 +59,11 @@ if _HAS_TRITON:
     ):
         row = tl.program_id(0)
         if row >= M:
+            tl.store(s_ptr + row, 1.0)
+            for off in range(0, K, BLOCK_K):
+                cols = off + tl.arange(0, BLOCK_K)
+                mask = cols < K
+                tl.store(q_ptr + row * stride_qm + cols, tl.zeros((BLOCK_K,), dtype=tl.float8e4nv), mask=mask)
             return
         max_val = tl.zeros((), dtype=tl.float32)
         for off in range(0, K, BLOCK_K):
@@ -52,84 +82,85 @@ if _HAS_TRITON:
             tl.store(q_ptr + row * stride_qm + cols, qv, mask=mask)
 
     @triton.jit
-    def _w4a16_matmul_kernel(
-        x_ptr,
+    def _dequant_w4a16_kernel(
         qw_ptr,
         sc_ptr,
-        out_ptr,
-        M,
+        w_ptr,
         N,
-        K,
-        stride_xm,
-        stride_xk,
+        HALF_K,
         stride_qwn,
         stride_qwk,
         stride_scn,
         stride_sck,
-        stride_om,
-        stride_on,
+        stride_wn,
+        stride_wk,
         GROUP_SIZE: tl.constexpr,
-        BLOCK_M: tl.constexpr,
+        HALF_GROUP: tl.constexpr,
         BLOCK_N: tl.constexpr,
-        BLOCK_K: tl.constexpr,
-        HALF_K: tl.constexpr,
     ):
-        pid_m = tl.program_id(0)
-        pid_n = tl.program_id(1)
-        offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+        pid_n = tl.program_id(0)
+        pid_g = tl.program_id(1)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
-        offs_k = tl.arange(0, BLOCK_K)
-        offs_kh = tl.arange(0, HALF_K)
-        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-        for k_start in range(0, K, BLOCK_K):
-            grp = k_start // GROUP_SIZE
-            sc = tl.load(
-                sc_ptr + offs_n * stride_scn + grp * stride_sck,
-                mask=offs_n < N,
-                other=0.0,
-            ).to(tl.float32)
-            packed = tl.load(
-                qw_ptr + offs_n[:, None] * stride_qwn + (k_start // 2 + offs_kh[None, :]) * stride_qwk,
-                mask=(offs_n[:, None] < N) & ((k_start + 2 * offs_kh[None, :]) < K),
-                other=0,
-            ).to(tl.int32)
-            lo = ((packed & 0x0F) - 8).to(tl.float32) * sc[:, None]
-            hi = (((packed >> 4) & 0x0F) - 8).to(tl.float32) * sc[:, None]
-            w_tile = tl.interleave(lo, hi).to(tl.bfloat16)
-            x_tile = tl.load(
-                x_ptr + offs_m[:, None] * stride_xm + (k_start + offs_k[None, :]) * stride_xk,
-                mask=(offs_m[:, None] < M) & ((k_start + offs_k[None, :]) < K),
-                other=0.0,
-            ).to(tl.bfloat16)
-            acc += tl.dot(x_tile, tl.trans(w_tile))
+        offs_hg = tl.arange(0, HALF_GROUP)
+        mask_n = offs_n < N
+        k_half_offs = pid_g * HALF_GROUP + offs_hg
+        mask_k = k_half_offs < HALF_K
+        sc = tl.load(sc_ptr + offs_n * stride_scn + pid_g * stride_sck, mask=mask_n, other=0.0).to(tl.float32)
+        packed = tl.load(
+            qw_ptr + offs_n[:, None] * stride_qwn + k_half_offs[None, :] * stride_qwk,
+            mask=mask_n[:, None] & mask_k[None, :],
+            other=0,
+        ).to(tl.int32)
+        lo = ((packed & 0x0F) - 8).to(tl.float32) * sc[:, None]
+        hi = (((packed >> 4) & 0x0F) - 8).to(tl.float32) * sc[:, None]
+        w_tile = tl.interleave(lo, hi).to(tl.bfloat16)
+        offs_k = pid_g * GROUP_SIZE + tl.arange(0, GROUP_SIZE)
         tl.store(
-            out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
-            acc.to(tl.bfloat16),
-            mask=(offs_m[:, None] < M) & (offs_n[None, :] < N),
+            w_ptr + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk,
+            w_tile,
+            mask=mask_n[:, None] & (offs_k[None, :] < (HALF_K * 2)),
         )
 
 
-def quantize_fp8_rowwise(x_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize_fp8_rowwise(x_2d: torch.Tensor, pad_multiple: int = 1) -> tuple[torch.Tensor, torch.Tensor]:
     m, k = x_2d.shape
+    m_pad = ((m + pad_multiple - 1) // pad_multiple) * pad_multiple if pad_multiple > 1 else m
     if _HAS_TRITON and x_2d.is_cuda and not x_2d.requires_grad:
         xc = x_2d.contiguous()
-        q = torch.empty((m, k), dtype=torch.float8_e4m3fn, device=xc.device)
-        s = torch.empty((m, 1), dtype=torch.float32, device=xc.device)
-        block_k = min(1024, triton.next_power_of_2(k))
-        _quantize_fp8_rowwise_kernel[(m,)](
-            xc,
-            q,
-            s,
-            xc.stride(0),
-            q.stride(0),
-            m,
-            K=k,
-            BLOCK_K=block_k,
-        )
+        q = torch.empty((m_pad, k), dtype=torch.float8_e4m3fn, device=xc.device)
+        s = torch.empty((m_pad, 1), dtype=torch.float32, device=xc.device)
+        if k <= 4096:
+            block_k = triton.next_power_of_2(k)
+            _quantize_fp8_rowwise_singlepass_kernel[(m_pad,)](
+                xc,
+                q,
+                s,
+                xc.stride(0),
+                q.stride(0),
+                m,
+                K=k,
+                BLOCK_K=block_k,
+                num_warps=8 if block_k >= 2048 else 4,
+            )
+        else:
+            _quantize_fp8_rowwise_multipass_kernel[(m_pad,)](
+                xc,
+                q,
+                s,
+                xc.stride(0),
+                q.stride(0),
+                m,
+                K=k,
+                BLOCK_K=2048,
+                num_warps=8,
+            )
         return q, s
     xf = x_2d.float()
     s = (xf.abs().amax(dim=-1, keepdim=True) / 448.0).clamp_min(1e-8)
     q = (xf / s).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+    if m_pad > m:
+        q = F.pad(q, (0, 0, 0, m_pad - m))
+        s = F.pad(s, (0, 0, 0, m_pad - m), value=1.0)
     return q, s
 
 
@@ -145,11 +176,7 @@ def fp8_linear_forward(
     x_2d = x.reshape(-1, k)
     m = x_2d.shape[0]
     if _fp8_tensorcore_supported() and x.is_cuda and not x.requires_grad and k % 16 == 0 and n % 16 == 0:
-        x_fp8, x_scale = quantize_fp8_rowwise(x_2d)
-        pad_m = (16 - (m % 16)) % 16
-        if pad_m:
-            x_fp8 = F.pad(x_fp8, (0, 0, 0, pad_m))
-            x_scale = F.pad(x_scale, (0, 0, 0, pad_m), value=1.0)
+        x_fp8, x_scale = quantize_fp8_rowwise(x_2d, pad_multiple=16)
         b_bf16 = bias.to(torch.bfloat16) if bias is not None else None
         out = torch._scaled_mm(
             x_fp8,
@@ -158,8 +185,9 @@ def fp8_linear_forward(
             scale_b=weight_scale.t(),
             bias=b_bf16,
             out_dtype=torch.bfloat16,
+            use_fast_accum=True,
         )
-        if pad_m:
+        if out.shape[0] != m:
             out = out[:m]
         return out.to(x.dtype).view(*orig_shape, n)
     w = (weight_fp8.to(torch.float32) * weight_scale).to(x.dtype)
@@ -175,52 +203,40 @@ def w4a16_linear_forward(
     group_size: int,
     bias: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    orig_shape = x.shape[:-1]
     out_features = qweight.shape[0]
     padded_in = qweight.shape[1] * 2
-    x_2d = x.reshape(-1, in_features)
-    m = x_2d.shape[0]
     if (
         _HAS_TRITON
         and x.is_cuda
         and not x.requires_grad
-        and group_size == 64
+        and group_size in (32, 64, 128)
         and padded_in == in_features
-        and in_features % 64 == 0
-        and m >= 16
+        and in_features % group_size == 0
     ):
-        xc = x_2d.contiguous().to(torch.bfloat16)
-        out = torch.empty((m, out_features), dtype=torch.bfloat16, device=xc.device)
-        block_m = 64 if m >= 64 else 32 if m >= 32 else 16
-        block_n = 128 if m >= 64 else 64
-        grid = (triton.cdiv(m, block_m), triton.cdiv(out_features, block_n))
-        _w4a16_matmul_kernel[grid](
-            xc,
+        n_groups = in_features // group_size
+        w = torch.empty((out_features, in_features), dtype=torch.bfloat16, device=qweight.device)
+        block_n = 32
+        grid = (triton.cdiv(out_features, block_n), n_groups)
+        _dequant_w4a16_kernel[grid](
             qweight,
             scales,
-            out,
-            m,
+            w,
             out_features,
-            in_features,
-            xc.stride(0),
-            xc.stride(1),
+            in_features // 2,
             qweight.stride(0),
             qweight.stride(1),
             scales.stride(0),
             scales.stride(1),
-            out.stride(0),
-            out.stride(1),
-            GROUP_SIZE=64,
-            BLOCK_M=block_m,
+            w.stride(0),
+            w.stride(1),
+            GROUP_SIZE=group_size,
+            HALF_GROUP=group_size // 2,
             BLOCK_N=block_n,
-            BLOCK_K=64,
-            HALF_K=32,
             num_warps=4,
-            num_stages=3,
         )
-        if bias is not None:
-            out = out + bias.to(out.dtype)
-        return out.to(x.dtype).view(*orig_shape, out_features)
+        b = bias.to(w.dtype) if bias is not None else None
+        out = F.linear(x.to(w.dtype), w, b)
+        return out.to(x.dtype)
     lo = (qweight & 0x0F).to(torch.int16) - 8
     hi = ((qweight >> 4) & 0x0F).to(torch.int16) - 8
     q = torch.stack([lo, hi], dim=-1).view(out_features, -1, group_size)
