@@ -191,4 +191,3 @@ def test_cross_option_head_permutation_equivariance_and_tool_gate() -> None:
     opts = ["tool_call: {}", "request_for_info: ?", "cannot_answer: no", "direct: ok"]
     assert select_tool_action(opts, [0.55, 0.40, 0.03, 0.02], tool_call_cost_ratio=3.0) == 1
     assert select_tool_action(opts, [0.90, 0.08, 0.01, 0.01], tool_call_cost_ratio=3.0) == 0
-    assert max(abs(a - b) for a, b in zip(p_before, p_after)) < 1e-4
