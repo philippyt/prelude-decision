@@ -55,6 +55,28 @@ class DynamicTemperatureHead(nn.Module):
         return self.t_min + (self.t_max - self.t_min) * sig
 
 
+class CrossOptionBlock(nn.Module):
+    def __init__(self, dim: int, num_heads: int = 8, dropout: float = 0.0):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(dim)
+        self.attn = nn.MultiheadAttention(dim, num_heads, dropout=dropout, batch_first=True)
+        self.norm2 = nn.LayerNorm(dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(dim, dim * 2),
+            nn.GELU(),
+            nn.Linear(dim * 2, dim),
+        )
+        self.gate_attn = nn.Parameter(torch.zeros(1))
+        self.gate_mlp = nn.Parameter(torch.zeros(1))
+
+    def forward(self, x: torch.Tensor, key_padding_mask: torch.Tensor | None = None) -> torch.Tensor:
+        h = self.norm1(x)
+        a, _ = self.attn(h, h, h, key_padding_mask=key_padding_mask, need_weights=False)
+        x = x + self.gate_attn * a
+        x = x + self.gate_mlp * self.mlp(self.norm2(x))
+        return x
+
+
 class DecisionHead(nn.Module):
     def __init__(
         self,
@@ -63,22 +85,47 @@ class DecisionHead(nn.Module):
         temp_bottleneck: int = 128,
         t_min: float = 0.25,
         t_max: float = 4.0,
+        cross_option_layers: int = 0,
+        cross_option_heads: int = 8,
     ):
         super().__init__()
         self.hidden_size = hidden_size
         self.pointer_dim = pointer_dim
+        self.cross_option_layers = int(cross_option_layers)
+        self.cross_option_heads = int(cross_option_heads)
         self.norm_q = nn.LayerNorm(hidden_size)
         self.norm_k = nn.LayerNorm(hidden_size)
         self.q = nn.Linear(hidden_size, pointer_dim)
         self.k = nn.Linear(hidden_size, pointer_dim)
         self.scale = 1.0 / math.sqrt(pointer_dim)
+        if self.cross_option_layers > 0:
+            self.role_decide = nn.Parameter(torch.zeros(pointer_dim))
+            self.role_option = nn.Parameter(torch.zeros(pointer_dim))
+            self.cross_blocks = nn.ModuleList(
+                [CrossOptionBlock(pointer_dim, num_heads=cross_option_heads) for _ in range(self.cross_option_layers)]
+            )
+            self.cross_norm = nn.LayerNorm(pointer_dim)
+        else:
+            self.role_decide = None
+            self.role_option = None
+            self.cross_blocks = nn.ModuleList()
+            self.cross_norm = None
         self.temp_head = DynamicTemperatureHead(hidden_size, temp_bottleneck, t_min, t_max)
         self.static_temperature = 1.0
         self.dynamic_enabled = False
 
+    def _apply_cross_single(self, qv: torch.Tensor, kv: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        seq = torch.cat([(qv + self.role_decide).unsqueeze(0), kv + self.role_option], dim=0).unsqueeze(0)
+        for blk in self.cross_blocks:
+            seq = blk(seq)
+        seq = self.cross_norm(seq).squeeze(0)
+        return seq[0], seq[1:]
+
     def raw_logits(self, h_decide: torch.Tensor, h_opts: torch.Tensor) -> torch.Tensor:
         qv = self.q(self.norm_q(h_decide))
         kv = self.k(self.norm_k(h_opts))
+        if self.cross_option_layers > 0:
+            qv, kv = self._apply_cross_single(qv, kv)
         return (kv @ qv) * self.scale
 
     def temperature_for(
@@ -133,7 +180,29 @@ class DecisionHead(nn.Module):
         qv = self.q(self.norm_q(h_decide))
         kv = self.k(self.norm_k(h_opts))
         ones = torch.ones((h_decide.shape[0],), dtype=torch.float32, device=h_decide.device)
-        raw_flat = triton_pointer_scores(qv, kv, owner, ones, self.scale)
+        if self.cross_option_layers > 0:
+            nq = h_decide.shape[0]
+            k_max = max(counts)
+            seq = qv.new_zeros((nq, 1 + k_max, self.pointer_dim))
+            pad_mask = torch.ones((nq, 1 + k_max), dtype=torch.bool, device=qv.device)
+            seq[:, 0, :] = qv + self.role_decide
+            pad_mask[:, 0] = False
+            kv_splits = kv.split(counts)
+            for i, k_i in enumerate(kv_splits):
+                c = k_i.shape[0]
+                seq[i, 1 : 1 + c, :] = k_i + self.role_option
+                pad_mask[i, 1 : 1 + c] = False
+            for blk in self.cross_blocks:
+                seq = blk(seq, key_padding_mask=pad_mask)
+            seq = self.cross_norm(seq)
+            q_out = seq[:, 0, :]
+            raw_parts = [
+                (seq[i, 1 : 1 + c, :] @ q_out[i]) * self.scale
+                for i, c in enumerate(counts)
+            ]
+            raw_flat = torch.cat(raw_parts, dim=0)
+        else:
+            raw_flat = triton_pointer_scores(qv, kv, owner, ones, self.scale)
         q_modes = modes if modes is not None else [calibration_mode] * h_decide.shape[0]
         if all(m == "raw" for m in q_modes):
             temps_vec = ones

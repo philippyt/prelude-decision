@@ -43,6 +43,7 @@ class DecisionModel(nn.Module):
         train_control_embeddings: bool = True,
         pointer_dim: int = 512,
         temp_bottleneck: int = 128,
+        cross_option_layers: int = 0,
         option_isolation: bool = True,
         dtype: torch.dtype = torch.bfloat16,
         attn_implementation: str | None = None,
@@ -94,6 +95,7 @@ class DecisionModel(nn.Module):
             hidden_size=hidden_size,
             pointer_dim=pointer_dim,
             temp_bottleneck=temp_bottleneck,
+            cross_option_layers=cross_option_layers,
         )
         self.lm.to(self.device)
         self.head.to(device=self.device, dtype=torch.float32)

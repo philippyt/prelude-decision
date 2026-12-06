@@ -114,7 +114,14 @@ def augment_record_v2(
         opts = list(q["options"])
         label = int(q["label"])
         qtype = q.get("qtype", "choice")
-        if qtype == "choice" and len(opts) >= 3 and rng.random() < p_nota and rec.get("task_group") != "tool_use":
+        soft_probs = list(q["soft_probs"]) if q.get("soft_probs") is not None else None
+        if (
+            soft_probs is None
+            and qtype == "choice"
+            and len(opts) >= 3
+            and rng.random() < p_nota
+            and rec.get("task_group") != "tool_use"
+        ):
             nota_pool = (
                 _V1_NOTA_PHRASES["no"]
                 if lang == "nb"
@@ -136,7 +143,12 @@ def augment_record_v2(
             rng.shuffle(perm)
             opts = [opts[j] for j in perm]
             label = perm.index(label)
-        new_qs.append({**q, "options": opts, "label": label})
+            if soft_probs is not None and len(soft_probs) == len(perm):
+                soft_probs = [soft_probs[j] for j in perm]
+        q_out = {**q, "options": opts, "label": label}
+        if soft_probs is not None:
+            q_out["soft_probs"] = soft_probs
+        new_qs.append(q_out)
     return {**rec, "questions": new_qs}
 
 

@@ -159,3 +159,36 @@ def test_checkpoint_roundtrip(tmp_path) -> None:
     model.merge_lora()
     p_after = model.predict(enc, calibration_mode="raw")["probs"][0]
     assert max(abs(a - b) for a, b in zip(p_before, p_after)) < 1e-4
+
+
+def test_cross_option_head_permutation_equivariance_and_tool_gate() -> None:
+    from prelude_decision.client import select_tool_action
+    from prelude_decision.head import DecisionHead
+
+    torch.manual_seed(17)
+    head = DecisionHead(hidden_size=32, pointer_dim=16, cross_option_layers=2, cross_option_heads=4)
+    for blk in head.cross_blocks:
+        blk.gate_attn.data.fill_(0.5)
+        blk.gate_mlp.data.fill_(0.5)
+    head.eval()
+
+    hd = torch.randn(32)
+    ho = torch.randn(5, 32)
+    z0 = head.raw_logits(hd, ho)
+    perm = [3, 0, 4, 1, 2]
+    z_perm = head.raw_logits(hd, ho[perm])
+    z_realigned = z_perm[[perm.index(i) for i in range(5)]]
+    assert (z0 - z_realigned).abs().max().item() < 1e-5
+
+    hd_b = torch.stack([hd, torch.randn(32)], dim=0)
+    ho2 = torch.randn(3, 32)
+    ho_b = torch.cat([ho, ho2], dim=0)
+    owner = torch.tensor([0, 0, 0, 0, 0, 1, 1, 1], dtype=torch.long)
+    z_flat, _ = head.score_many_tensors(hd_b, ho_b, owner, [5, 3], calibration_mode="raw")
+    assert (z_flat[:5] - z0).abs().max().item() < 1e-5
+    assert (z_flat[5:] - head.raw_logits(hd_b[1], ho2)).abs().max().item() < 1e-5
+
+    opts = ["tool_call: {}", "request_for_info: ?", "cannot_answer: no", "direct: ok"]
+    assert select_tool_action(opts, [0.55, 0.40, 0.03, 0.02], tool_call_cost_ratio=3.0) == 1
+    assert select_tool_action(opts, [0.90, 0.08, 0.01, 0.01], tool_call_cost_ratio=3.0) == 0
+    assert max(abs(a - b) for a, b in zip(p_before, p_after)) < 1e-4

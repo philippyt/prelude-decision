@@ -11,6 +11,7 @@ import torch.nn.functional as F
 
 from .calibration import cross_validated_calibration_study, leave_one_source_out_calibration_study
 from .checkpoint import load_checkpoint, save_checkpoint
+from .client import select_tool_action
 from .eval_suites import (
     build_deepset_injection_suite,
     build_european_suite,
@@ -119,9 +120,16 @@ def measure_order_flips(
     }
 
 
-def _tool_hallucination_rate(records: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _tool_hallucination_rate(
+    records: list[dict[str, Any]],
+    rows: list[dict[str, Any]],
+    cost_ratio: float = 3.0,
+) -> dict[str, Any]:
     non_tool_total = 0
     false_tool_calls = 0
+    gated_false_tool_calls = 0
+    gated_correct = 0
+    total = 0
     for rec, row in zip(records, rows):
         opts = rec["questions"][0]["options"]
         tc_idx = next((i for i, o in enumerate(opts) if str(o).startswith("tool_call:")), None)
@@ -129,14 +137,24 @@ def _tool_hallucination_rate(records: list[dict[str, Any]], rows: list[dict[str,
             continue
         gold = int(row["label"])
         pred = max(range(len(row["probs"])), key=lambda i: row["probs"][i])
+        gated_pred = select_tool_action(opts, row["probs"], tool_call_cost_ratio=cost_ratio)
+        total += 1
+        if gated_pred == gold:
+            gated_correct += 1
         if gold != tc_idx:
             non_tool_total += 1
             if pred == tc_idx:
                 false_tool_calls += 1
+            if gated_pred == tc_idx:
+                gated_false_tool_calls += 1
     return {
         "non_tool_n": non_tool_total,
         "false_tool_calls": false_tool_calls,
         "tool_hallucination_rate": round(false_tool_calls / max(non_tool_total, 1), 4),
+        "cost_gated_ratio": float(cost_ratio),
+        "cost_gated_acc": round(gated_correct / max(total, 1), 4),
+        "cost_gated_false_tool_calls": gated_false_tool_calls,
+        "cost_gated_hallucination_rate": round(gated_false_tool_calls / max(non_tool_total, 1), 4),
     }
 
 

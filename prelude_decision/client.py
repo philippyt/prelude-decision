@@ -44,6 +44,23 @@ class SystemOneClient:
             return json.loads(resp.read().decode("utf-8"))
 
 
+def select_tool_action(
+    options: list[str],
+    probs: list[float],
+    tool_call_cost_ratio: float = 3.0,
+) -> int:
+    if not options or len(options) != len(probs):
+        raise ValueError("options and probs must have equal non-zero length")
+    best_idx = 0
+    best_cost = float("inf")
+    for i, (opt, p) in enumerate(zip(options, probs)):
+        cost = (tool_call_cost_ratio if str(opt).startswith("tool_call:") else 1.0) * (1.0 - float(p))
+        if cost < best_cost:
+            best_cost = cost
+            best_idx = i
+    return best_idx
+
+
 class HybridRouter:
     def __init__(
         self,

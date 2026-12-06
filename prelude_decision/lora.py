@@ -125,8 +125,7 @@ def save_adapter(backbone: nn.Module, out_path: str | Path) -> Path:
     return p
 
 
-def load_adapter(backbone: nn.Module, adapter_path: str | Path) -> None:
-    sd = load_file(str(adapter_path), device="cpu")
+def load_adapter_state_dict(backbone: nn.Module, sd: dict[str, torch.Tensor]) -> None:
     with torch.no_grad():
         for name, mod in backbone.named_modules():
             if isinstance(mod, LoRALinear):
@@ -134,3 +133,7 @@ def load_adapter(backbone: nn.Module, adapter_path: str | Path) -> None:
                 mod.lora_b.copy_(sd[f"{name}.lora_b"].to(mod.lora_b.device, dtype=mod.lora_b.dtype))
             elif isinstance(mod, SparseTokenEmbedding):
                 mod.delta.copy_(sd[f"{name}.delta"].to(mod.delta.device, dtype=mod.delta.dtype))
+
+
+def load_adapter(backbone: nn.Module, adapter_path: str | Path) -> None:
+    load_adapter_state_dict(backbone, load_file(str(adapter_path), device="cpu"))

@@ -18,7 +18,7 @@ from .data_v1 import augment_record_v1, build_v1_corpus
 from .data_v11 import augment_record_v11, make_wrong_injected_twin
 from .data_v2 import augment_record_v2, make_symmetric_injected_twin
 from .encoder import MAX_BRANCH, MAX_PACKED, MAX_STATE, fits
-from .lora import load_adapter
+from .lora import adapter_state_dict, load_adapter, load_adapter_state_dict
 from .metrics import summarize_rows
 from .model import DEFAULT_BASE_MODEL, DecisionModel, load_tokenizer
 
@@ -28,10 +28,27 @@ def question_loss(
     q: dict[str, Any],
     brier_weight: float = 0.25,
     ordinal_weight: float = 0.25,
+    soft_kl_weight: float = 0.70,
 ) -> torch.Tensor:
+    probs = F.softmax(logits, dim=-1)
+    soft_raw = q.get("soft_probs")
+    if soft_raw is not None and len(soft_raw) == len(logits):
+        soft_t = torch.tensor(soft_raw, dtype=torch.float32, device=logits.device).clamp_min(1e-6)
+        soft_t = soft_t / soft_t.sum()
+        kl_soft = F.kl_div(F.log_softmax(logits, dim=-1), soft_t, reduction="sum")
+        if q.get("soft_only"):
+            loss = kl_soft
+            if brier_weight > 0:
+                loss = loss + brier_weight * (probs - soft_t).square().sum()
+            return loss
+        y = torch.tensor([int(q["label"])], dtype=torch.long, device=logits.device)
+        hard_loss = F.cross_entropy(logits[None], y)
+        if brier_weight > 0:
+            oh = F.one_hot(y[0], len(logits)).to(probs.dtype)
+            hard_loss = hard_loss + brier_weight * (probs - oh).square().sum()
+        return (1.0 - soft_kl_weight) * hard_loss + soft_kl_weight * kl_soft
     y = torch.tensor([int(q["label"])], dtype=torch.long, device=logits.device)
     loss = F.cross_entropy(logits[None], y)
-    probs = F.softmax(logits, dim=-1)
     if brier_weight > 0:
         oh = F.one_hot(y[0], len(logits)).to(probs.dtype)
         loss = loss + brier_weight * (probs - oh).square().sum()
@@ -116,7 +133,16 @@ def train(args: argparse.Namespace) -> Path:
         r for r in val_recs
         if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
     ]
-    print(f"corpus ready: train={len(train_recs)} val={len(val_recs)}", flush=True)
+    if args.select_jsonl and Path(args.select_jsonl).exists():
+        with Path(args.select_jsonl).open("r", encoding="utf-8") as f:
+            select_recs = [json.loads(line) for line in f if line.strip()]
+        select_recs = [
+            r for r in select_recs
+            if fits(r, tok, max_state=args.max_state, max_branch=args.max_branch, max_packed=args.max_packed)
+        ]
+    else:
+        select_recs = val_recs
+    print(f"corpus ready: train={len(train_recs)} val={len(val_recs)} select={len(select_recs)}", flush=True)
 
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
     model = DecisionModel(
@@ -129,6 +155,7 @@ def train(args: argparse.Namespace) -> Path:
         lora_targets=args.lora_targets,
         train_control_embeddings=True,
         pointer_dim=args.pointer_dim,
+        cross_option_layers=args.cross_option_layers,
         option_isolation=not args.no_option_isolation,
         dtype=dtype,
         max_layers=args.max_layers,
@@ -164,8 +191,30 @@ def train(args: argparse.Namespace) -> Path:
 
     best_score = float("inf")
     best_dir = out_dir / "best"
+    swa_snapshots: list[tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]] = []
     global_step = 0
     t_start = time.perf_counter()
+
+    def _run_eval_and_track(tag_extra: dict[str, Any]) -> None:
+        nonlocal best_score
+        sel_rows, _ = evaluate_split(model, tok, select_recs, args.max_state, args.max_branch)
+        sel_m = summarize_rows(sel_rows)
+        ev_log: dict[str, Any] = {"step": global_step, **tag_extra, "select": sel_m}
+        if select_recs is not val_recs:
+            val_rows_cur, _ = evaluate_split(model, tok, val_recs[:600], args.max_state, args.max_branch)
+            ev_log["val600"] = summarize_rows(val_rows_cur)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(ev_log) + "\n")
+        print(json.dumps(ev_log), flush=True)
+        if sel_m["brier"] < best_score:
+            best_score = sel_m["brier"]
+            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "select_raw": sel_m})
+        if args.swa_tail > 0 and global_step >= int(total_steps * 0.45):
+            snap_a = {k: v.clone() for k, v in adapter_state_dict(model.lm).items()}
+            snap_h = {k: v.detach().cpu().clone() for k, v in model.head.state_dict().items()}
+            swa_snapshots.append((snap_a, snap_h))
+            if len(swa_snapshots) > args.swa_tail:
+                swa_snapshots.pop(0)
 
     for epoch in range(args.epochs):
         order = list(train_recs)
@@ -242,7 +291,13 @@ def train(args: argparse.Namespace) -> Path:
             for rec_i, q_logits in zip(aug_recs, logits_batch[: len(aug_recs)]):
                 for q, z in zip(rec_i["questions"], q_logits):
                     clean_losses.append(
-                        question_loss(z, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
+                        question_loss(
+                            z,
+                            q,
+                            brier_weight=args.brier_weight,
+                            ordinal_weight=args.ordinal_weight,
+                            soft_kl_weight=args.soft_kl_weight,
+                        )
                     )
             for pair_pos, (orig_idx, twin_r) in enumerate(twin_pairs):
                 clean_qs = logits_batch[orig_idx]
@@ -290,32 +345,35 @@ def train(args: argparse.Namespace) -> Path:
                 accum_count = 0
 
                 if args.eval_every > 0 and global_step % args.eval_every == 0:
-                    val_rows, _ = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch)
-                    val_m = summarize_rows(val_rows)
-                    val_log = {"step": global_step, "val": val_m}
-                    with log_path.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(val_log) + "\n")
-                    print(json.dumps(val_log), flush=True)
-                    if val_m["brier"] < best_score:
-                        best_score = val_m["brier"]
-                        save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
+                    _run_eval_and_track({})
                     model.train()
                 if args.max_steps and global_step >= args.max_steps:
                     break
 
-        val_rows, _ = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch)
-        val_m = summarize_rows(val_rows)
-        val_log = {"step": global_step, "epoch_end": epoch + 1, "val": val_m}
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(val_log) + "\n")
-        print(json.dumps(val_log), flush=True)
-        if val_m["brier"] < best_score:
-            best_score = val_m["brier"]
-            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
+        _run_eval_and_track({"epoch_end": epoch + 1})
         if args.max_steps and global_step >= args.max_steps:
             break
 
     save_checkpoint(model, out_dir / "last", extra_meta={"step": global_step})
+
+    if len(swa_snapshots) >= 2:
+        avg_a = {
+            k: sum(s[0][k].float() for s in swa_snapshots) / float(len(swa_snapshots))
+            for k in swa_snapshots[0][0]
+        }
+        avg_h = {
+            k: sum(s[1][k].float() for s in swa_snapshots) / float(len(swa_snapshots))
+            for k in swa_snapshots[0][1]
+        }
+        load_adapter_state_dict(model.lm, avg_a)
+        model.head.load_state_dict({k: v.to(dtype=model.head.state_dict()[k].dtype) for k, v in avg_h.items()})
+        model.head.to(device=model.device, dtype=torch.float32)
+        swa_rows, _ = evaluate_split(model, tok, select_recs, args.max_state, args.max_branch)
+        swa_m = summarize_rows(swa_rows)
+        print("SWA_SELECT:", json.dumps({"n_snapshots": len(swa_snapshots), "select": swa_m, "best_single_brier": best_score}), flush=True)
+        if swa_m["brier"] <= best_score:
+            best_score = swa_m["brier"]
+            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "swa_snapshots": len(swa_snapshots), "select_raw": swa_m})
 
     best_step = global_step
     if (best_dir / "adapter.safetensors").exists() and (best_dir / "head.pt").exists():
@@ -371,15 +429,19 @@ def main() -> None:
     parser.add_argument("--lora-dropout", type=float, default=0.05)
     parser.add_argument("--lora-targets", default="all", choices=["all", "attn", "mlp"])
     parser.add_argument("--pointer-dim", type=int, default=512)
+    parser.add_argument("--cross-option-layers", type=int, default=0)
     parser.add_argument("--max-layers", type=int, default=None)
     parser.add_argument("--corpus-version", default="v2", choices=["v0", "v1", "v11", "v2"])
     parser.add_argument("--p-consistency", type=float, default=0.0)
     parser.add_argument("--consistency-weight", type=float, default=0.5)
+    parser.add_argument("--soft-kl-weight", type=float, default=0.70)
+    parser.add_argument("--swa-tail", type=int, default=0)
     parser.add_argument("--no-option-isolation", action="store_true")
     parser.add_argument("--n-per-source", type=int, default=600)
     parser.add_argument("--val-per-source", type=int, default=80)
     parser.add_argument("--train-jsonl", default=None)
     parser.add_argument("--val-jsonl", default=None)
+    parser.add_argument("--select-jsonl", default=None)
     parser.add_argument("--cal-jsonl", default=None)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--max-steps", type=int, default=0)
