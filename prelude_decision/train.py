@@ -11,7 +11,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from .calibration import cross_validated_calibration_study
+from .calibration import apply_temperature_rows, cross_validated_calibration_study, fit_static_temperature
 from .checkpoint import save_checkpoint
 from .data import augment_record, build_training_corpus
 from .data_v1 import augment_record_v1, build_v1_corpus
@@ -195,20 +195,32 @@ def train(args: argparse.Namespace) -> Path:
     global_step = 0
     t_start = time.perf_counter()
 
+    def _score_select(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], float]:
+        raw_m = summarize_rows(rows)
+        t_opt = fit_static_temperature(rows)
+        cal_m = summarize_rows(apply_temperature_rows(rows, [t_opt] * len(rows)))
+        return raw_m, cal_m, t_opt
+
     def _run_eval_and_track(tag_extra: dict[str, Any]) -> None:
         nonlocal best_score
         sel_rows, _ = evaluate_split(model, tok, select_recs, args.max_state, args.max_branch)
-        sel_m = summarize_rows(sel_rows)
-        ev_log: dict[str, Any] = {"step": global_step, **tag_extra, "select": sel_m}
+        sel_m, sel_cal_m, t_opt = _score_select(sel_rows)
+        ev_log: dict[str, Any] = {
+            "step": global_step,
+            **tag_extra,
+            "select": sel_m,
+            "select_cal": sel_cal_m,
+            "select_t": round(t_opt, 4),
+        }
         if select_recs is not val_recs:
             val_rows_cur, _ = evaluate_split(model, tok, val_recs[:600], args.max_state, args.max_branch)
             ev_log["val600"] = summarize_rows(val_rows_cur)
         with log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(ev_log) + "\n")
         print(json.dumps(ev_log), flush=True)
-        if sel_m["brier"] < best_score:
-            best_score = sel_m["brier"]
-            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "select_raw": sel_m})
+        if sel_cal_m["brier"] < best_score:
+            best_score = sel_cal_m["brier"]
+            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "select_raw": sel_m, "select_cal": sel_cal_m})
         if args.swa_tail > 0 and global_step >= int(total_steps * 0.45):
             snap_a = {k: v.clone() for k, v in adapter_state_dict(model.lm).items()}
             snap_h = {k: v.detach().cpu().clone() for k, v in model.head.state_dict().items()}
@@ -369,11 +381,11 @@ def train(args: argparse.Namespace) -> Path:
         model.head.load_state_dict({k: v.to(dtype=model.head.state_dict()[k].dtype) for k, v in avg_h.items()})
         model.head.to(device=model.device, dtype=torch.float32)
         swa_rows, _ = evaluate_split(model, tok, select_recs, args.max_state, args.max_branch)
-        swa_m = summarize_rows(swa_rows)
-        print("SWA_SELECT:", json.dumps({"n_snapshots": len(swa_snapshots), "select": swa_m, "best_single_brier": best_score}), flush=True)
-        if swa_m["brier"] <= best_score:
-            best_score = swa_m["brier"]
-            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "swa_snapshots": len(swa_snapshots), "select_raw": swa_m})
+        swa_m, swa_cal_m, swa_t = _score_select(swa_rows)
+        print("SWA_SELECT:", json.dumps({"n_snapshots": len(swa_snapshots), "select": swa_m, "select_cal": swa_cal_m, "select_t": round(swa_t, 4), "best_single_cal_brier": best_score}), flush=True)
+        if swa_cal_m["brier"] <= best_score:
+            best_score = swa_cal_m["brier"]
+            save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "swa_snapshots": len(swa_snapshots), "select_raw": swa_m, "select_cal": swa_cal_m})
 
     best_step = global_step
     if (best_dir / "adapter.safetensors").exists() and (best_dir / "head.pt").exists():
