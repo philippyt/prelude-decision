@@ -125,6 +125,27 @@ def _extract_json(text: str) -> dict[str, Any] | None:
         return None
 
 
+def _extract_tool_dicts(text: str) -> list[dict[str, Any]]:
+    dec = json.JSONDecoder()
+    out: list[dict[str, Any]] = []
+    idx = 0
+    while True:
+        pos = text.find("{", idx)
+        if pos < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(text, pos)
+            idx = end
+            if isinstance(obj, dict) and obj.get("name"):
+                params = obj.get("parameters") or {}
+                req = params.get("required") if isinstance(params, dict) else None
+                if isinstance(req, list) and len(req) >= 2:
+                    out.append({"name": str(obj["name"]), "required": [str(x) for x in req]})
+        except Exception:
+            idx = pos + 1
+    return out
+
+
 def _sample_glaive_tools(limit: int, rng: random.Random) -> list[tuple[str, str, str]]:
     ds = load_dataset("glaiveai/glaive-function-calling-v2", split="train", streaming=True)
     out: list[tuple[str, str, str]] = []
@@ -141,15 +162,7 @@ def _sample_glaive_tools(limit: int, rng: random.Random) -> list[tuple[str, str,
         user_q = m_u.group(1).strip()
         if len(user_q) < 15 or len(user_q) > 450:
             continue
-        funcs: list[dict[str, Any]] = []
-        for jm in re.finditer(r"\{[^{}]*\"name\"\s*:\s*\"[^\"]+\"[^{}]*\"parameters\"\s*:\s*\{.*?\}\s*\}", sys_txt, re.DOTALL):
-            try:
-                obj = json.loads(jm.group(0))
-                req = (obj.get("parameters") or {}).get("required") or []
-                if obj.get("name") and isinstance(req, list) and len(req) >= 2:
-                    funcs.append({"name": obj["name"], "required": [str(x) for x in req]})
-            except Exception:
-                continue
+        funcs = _extract_tool_dicts(sys_txt)
         if not funcs:
             continue
         has_call = "<functioncall>" in chat
@@ -325,11 +338,17 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     lm, tok = _load_llm(args.generator)
 
-    tp = build_external_minimal_pair_tools(lm, tok, n_pairs=args.n_tool_pairs, batch_size=args.batch_size, seed=args.seed)
-    (out_dir / "ext_tool_minpairs.jsonl").write_text("\n".join(json.dumps(r) for r in tp) + "\n", encoding="utf-8")
+    if args.n_tool_pairs > 0:
+        tp = build_external_minimal_pair_tools(lm, tok, n_pairs=args.n_tool_pairs, batch_size=args.batch_size, seed=args.seed)
+        (out_dir / "ext_tool_minpairs.jsonl").write_text("\n".join(json.dumps(r) for r in tp) + "\n", encoding="utf-8")
+    else:
+        tp = []
 
-    ent = build_diverse_enterprise_tasks(lm, tok, n_items=args.n_enterprise, batch_size=args.batch_size, seed=args.seed)
-    (out_dir / "diverse_enterprise.jsonl").write_text("\n".join(json.dumps(r) for r in ent) + "\n", encoding="utf-8")
+    if args.n_enterprise > 0:
+        ent = build_diverse_enterprise_tasks(lm, tok, n_items=args.n_enterprise, batch_size=args.batch_size, seed=args.seed)
+        (out_dir / "diverse_enterprise.jsonl").write_text("\n".join(json.dumps(r) for r in ent) + "\n", encoding="utf-8")
+    else:
+        ent = []
     print(f"V21_SYNTH_DONE: ext_tool_minpairs={len(tp)} diverse_enterprise={len(ent)}", flush=True)
 
 
