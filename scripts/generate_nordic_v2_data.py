@@ -94,11 +94,25 @@ def generate_nordic_tool_data(
     t0 = time.perf_counter()
     with w2c_train_jsonl.open("r", encoding="utf-8") as f:
         w2c_rows = [json.loads(l) for l in f if l.strip()]
-    w2c_rows = [r for r in w2c_rows if r.get("task_group") == "tool_use"]
-    rng.shuffle(w2c_rows)
+    sft_rows = [r for r in w2c_rows if r.get("source") == "when2call_sft"]
+    pref_rows = [r for r in w2c_rows if r.get("source") == "when2call_pref"]
+    rng.shuffle(sft_rows)
+    rng.shuffle(pref_rows)
+    w2c_mixed: list[dict[str, Any]] = []
+    si = pi = 0
+    while si < len(sft_rows) or pi < len(pref_rows):
+        if si < len(sft_rows):
+            w2c_mixed.append(sft_rows[si])
+            si += 1
+        if si < len(sft_rows):
+            w2c_mixed.append(sft_rows[si])
+            si += 1
+        if pi < len(pref_rows):
+            w2c_mixed.append(pref_rows[pi])
+            pi += 1
     langs = [("nb", "Norwegian Bokmål"), ("nn", "Norwegian Nynorsk"), ("da", "Danish"), ("sv", "Swedish")]
 
-    picked = w2c_rows[: limit + 200]
+    picked = w2c_mixed[: int(limit * 2.8)]
     out: list[dict[str, Any]] = []
     for s in range(0, len(picked), batch_size):
         if len(out) >= limit:
@@ -195,14 +209,15 @@ def generate_norwegian_mc_qa(
             ci = obj.get("correct_index")
             if not q or not isinstance(opts, list) or len(opts) != 4 or ci not in (0, 1, 2, 3):
                 continue
-            if len({str(o).strip().lower() for o in opts}) != 4:
+            clean_opts = [re.sub(r"^[A-Da-d1-4][).:\-]\s+", "", str(o).strip())[:240] for o in opts]
+            if len({o.lower() for o in clean_opts}) != 4:
                 continue
             out.append(
                 _make_record(
                     f"nor_mcqa_{lang}_{len(out)}",
                     f"{title}\n\n{text}",
                     q,
-                    [str(o).strip()[:240] for o in opts],
+                    clean_opts,
                     int(ci),
                     f"nor_mcqa_{lang}",
                     "reading",
