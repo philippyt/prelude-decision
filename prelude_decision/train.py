@@ -150,6 +150,8 @@ def train(args: argparse.Namespace) -> Path:
 
     steps_per_epoch = math.ceil(len(train_recs) / (args.batch_size * args.grad_accum))
     total_steps = max(1, steps_per_epoch * args.epochs)
+    if args.max_steps and args.max_steps > 0:
+        total_steps = min(total_steps, args.max_steps)
     warmup_steps = max(1, int(total_steps * args.warmup_ratio))
 
     def lr_lambda(step: int) -> float:
@@ -235,10 +237,11 @@ def train(args: argparse.Namespace) -> Path:
                 for r in all_batch_recs
             ]
             logits_batch = model.forward_batch(encs, calibration_mode="raw")
-            batch_losses: list[torch.Tensor] = []
+            clean_losses: list[torch.Tensor] = []
+            kl_losses: list[torch.Tensor] = []
             for rec_i, q_logits in zip(aug_recs, logits_batch[: len(aug_recs)]):
                 for q, z in zip(rec_i["questions"], q_logits):
-                    batch_losses.append(
+                    clean_losses.append(
                         question_loss(z, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
                     )
             for pair_pos, (orig_idx, twin_r) in enumerate(twin_pairs):
@@ -248,15 +251,18 @@ def train(args: argparse.Namespace) -> Path:
                     p_clean = F.softmax(z_clean.detach(), dim=-1)
                     kl = F.kl_div(F.log_softmax(z_twin, dim=-1), p_clean, reduction="sum")
                     if args.corpus_version == "v2":
-                        batch_losses.append(args.consistency_weight * kl)
+                        kl_losses.append(kl)
                     else:
                         ce_twin = question_loss(z_twin, q, brier_weight=args.brier_weight, ordinal_weight=args.ordinal_weight)
-                        batch_losses.append(args.consistency_weight * kl + 0.5 * ce_twin)
-            if not batch_losses:
+                        clean_losses.append(args.consistency_weight * kl + 0.5 * ce_twin)
+            if not clean_losses:
                 continue
-            loss = torch.stack(batch_losses).mean() / args.grad_accum
+            raw_loss = torch.stack(clean_losses).mean()
+            if kl_losses:
+                raw_loss = raw_loss + args.consistency_weight * torch.stack(kl_losses).mean()
+            loss = raw_loss / args.grad_accum
             loss.backward()
-            accum_loss += float(loss.item()) * args.grad_accum
+            accum_loss += float(raw_loss.item())
             accum_count += 1
 
             is_step = ((mb + 1) % args.grad_accum == 0) or (mb + 1 == n_batches)
@@ -294,6 +300,8 @@ def train(args: argparse.Namespace) -> Path:
                         best_score = val_m["brier"]
                         save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
                     model.train()
+                if args.max_steps and global_step >= args.max_steps:
+                    break
 
         val_rows, _ = evaluate_split(model, tok, val_recs, args.max_state, args.max_branch)
         val_m = summarize_rows(val_rows)
@@ -304,6 +312,8 @@ def train(args: argparse.Namespace) -> Path:
         if val_m["brier"] < best_score:
             best_score = val_m["brier"]
             save_checkpoint(model, best_dir, extra_meta={"best_step": global_step, "val_raw": val_m})
+        if args.max_steps and global_step >= args.max_steps:
+            break
 
     save_checkpoint(model, out_dir / "last", extra_meta={"step": global_step})
 
@@ -372,6 +382,7 @@ def main() -> None:
     parser.add_argument("--val-jsonl", default=None)
     parser.add_argument("--cal-jsonl", default=None)
     parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1.5e-4)
