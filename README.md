@@ -17,6 +17,27 @@ Open-weights Norwegian and European single-pass decision model built on `openeur
 - **Hard reasoning or general English QA:** A regular generative LLM like `Qwen/Qwen3.5-9B` still scores higher on complex reading and general English benchmarks.
 - **Subjective mood or intensity scales:** On fuzzy ratings like how angry a customer sounds, the model can still confuse a serious problem with an angry tone and be overconfident.
 
+## Use from DuckDB SQL
+
+Because the local server (`prelude_decision.serve`) speaks the TypeSafe `/v1/systemone` API, you can classify rows in any CSV, Parquet file, or DuckDB table directly in SQL with the `anofox_decide` community extension (no data leaves your machine).
+
+Tested end-to-end on DuckDB 2.0.1 against our local FP8 server on an H100: classifying **1,000 Norwegian rows** from Parquet into 5 topics took **6.07 seconds** (`164.7 rows/s`).
+
+```sql
+INSTALL anofox_decide FROM community;
+LOAD anofox_decide;
+SET anofox_decide_allow_remote = true;
+SET anofox_decide_max_concurrency = 64;
+CREATE SECRET s1 (TYPE anofox_decide, API_KEY 'local', SCOPE '127.0.0.1');
+SELECT anofox_decide_register_model('prelude', 'typesafe', MAP {'endpoint': 'http://127.0.0.1:8009'});
+SET anofox_decide_model = 'prelude';
+
+SELECT
+    anofox_decide_choice(text, 'Hvilken avdeling skal håndtere henvendelsen?', ['Faktura', 'Retur', 'Levering']) AS dept,
+    anofox_decide_choice_distribution(text, 'Hvilken avdeling skal håndtere henvendelsen?', ['Faktura', 'Retur', 'Levering']) AS probs
+FROM 'tickets.parquet';
+```
+
 ## Layout
 
 - `prelude_decision/api.py`, `serve.py`, `client.py`: FastAPI `POST /v1/systemone` server with async `DynamicMicroBatcher`, LRU prefix cache, `HybridRouter`, and `select_tool_action`
