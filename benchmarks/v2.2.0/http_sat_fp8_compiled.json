@@ -1,0 +1,75 @@
+{
+  "checkpoint": "/tmp/preludedec_work/runs/v2_2_ship/fp8",
+  "quantized": true,
+  "max_batch_size": 32,
+  "max_batch_wait_ms": 2.0,
+  "health": {
+    "status": "ok",
+    "model": "prelude-9b-decision",
+    "base_model": "/tmp/prelude-base",
+    "num_hidden_layers": 28,
+    "option_isolation": true,
+    "static_temperature": 1.1237,
+    "dynamic_calibration": false,
+    "cached_prefixes": 0,
+    "max_batch_size": 32,
+    "max_batch_wait_ms": 2.0,
+    "vram_gb": 8.2
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "total_requests": 128,
+      "throughput_req_s": 60.93,
+      "mean_batch_size": 1.0,
+      "p50_ms": 16.29,
+      "p95_ms": 16.76,
+      "p99_ms": 18.11
+    },
+    {
+      "concurrency": 4,
+      "total_requests": 128,
+      "throughput_req_s": 189.35,
+      "mean_batch_size": 3.95,
+      "p50_ms": 20.49,
+      "p95_ms": 21.96,
+      "p99_ms": 32.78
+    },
+    {
+      "concurrency": 8,
+      "total_requests": 128,
+      "throughput_req_s": 207.16,
+      "mean_batch_size": 4.0,
+      "p50_ms": 38.02,
+      "p95_ms": 42.65,
+      "p99_ms": 43.07
+    },
+    {
+      "concurrency": 16,
+      "total_requests": 128,
+      "throughput_req_s": 254.94,
+      "mean_batch_size": 9.12,
+      "p50_ms": 60.72,
+      "p95_ms": 73.41,
+      "p99_ms": 76.87
+    },
+    {
+      "concurrency": 32,
+      "total_requests": 128,
+      "throughput_req_s": 293.9,
+      "mean_batch_size": 19.75,
+      "p50_ms": 106.2,
+      "p95_ms": 124.97,
+      "p99_ms": 126.47
+    },
+    {
+      "concurrency": 64,
+      "total_requests": 128,
+      "throughput_req_s": 322.77,
+      "mean_batch_size": 27.56,
+      "p50_ms": 162.36,
+      "p95_ms": 256.16,
+      "p99_ms": 267.27
+    }
+  ]
+}

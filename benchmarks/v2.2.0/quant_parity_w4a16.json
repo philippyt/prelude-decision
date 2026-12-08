@@ -1,0 +1,33 @@
+{
+  "scheme": "w4a16",
+  "group_size": 64,
+  "quantized_layers": 84,
+  "disk_gib": 6.35,
+  "vram_gib": 6.37,
+  "elapsed_s": 97.2,
+  "metrics": {
+    "n": 2592,
+    "acc": 0.7423,
+    "brier": 0.3447,
+    "nll": 0.661,
+    "ece": 0.0218,
+    "mean_conf": 0.7494,
+    "conf_gap": 0.0071,
+    "auto_at_5": 0.3789,
+    "aurc": 0.0928,
+    "chance_corrected_skill": 0.6293
+  },
+  "weighted_source_ece": 0.0913,
+  "transfer_v4_test": {
+    "n": 764,
+    "acc": 0.7029,
+    "brier": 0.4281,
+    "nll": 0.7892,
+    "ece": 0.1284,
+    "mean_conf": 0.8131,
+    "conf_gap": 0.1102,
+    "auto_at_5": 0.2225,
+    "aurc": 0.1439,
+    "chance_corrected_skill": 0.5337
+  }
+}

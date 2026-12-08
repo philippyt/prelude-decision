@@ -1,0 +1,744 @@
+{
+  "version": "v2.2.0-commercial-clean",
+  "backbone": {
+    "repo": "openeurollm/prelude-base",
+    "license": "Apache-2.0",
+    "layers": 28
+  },
+  "teacher": {
+    "repo": "Qwen/Qwen3-32B",
+    "license": "Apache-2.0"
+  },
+  "train_n": 32410,
+  "train_soft_label_n": 11213,
+  "val_n": 3022,
+  "cal_ood_mixed_n": 1631,
+  "cal_ood_strict_n": 580,
+  "select_ood_n": 1285,
+  "train_sources_n": 113,
+  "dropped_train_sources": {
+    "norwegian_xsum": 900,
+    "prompt_injection_guard": 815,
+    "multi_nli": 700,
+    "race": 700,
+    "cola": 700,
+    "ag_news": 576,
+    "xnli_de": 576,
+    "sst5": 576,
+    "xnli_fr": 576,
+    "xnli_es": 576,
+    "anli": 576
+  },
+  "dropped_train_total": 7271,
+  "dropped_val_sources": {
+    "prompt_injection_guard": 81,
+    "race": 80,
+    "cola": 80,
+    "norwegian_xsum": 80,
+    "multi_nli": 80,
+    "xnli_es": 64,
+    "sst5": 64,
+    "ag_news": 64,
+    "xnli_de": 64,
+    "anli": 64,
+    "xnli_fr": 64
+  },
+  "removed_train_8gram": {},
+  "removed_val_8gram": {},
+  "removed_cal_mixed_8gram": {},
+  "removed_cal_strict_8gram": {},
+  "train_langs": {
+    "nb": 11472,
+    "en": 9561,
+    "nn": 3694,
+    "sv": 1972,
+    "da": 1927,
+    "fr": 871,
+    "de": 871,
+    "es": 506,
+    "fi": 384,
+    "pl": 384,
+    "nl": 384,
+    "it": 384
+  },
+  "included_sources": [
+    {
+      "source": "when2call_pref",
+      "train_rows": 1400,
+      "upstream": "nvidia/When2Call",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "ask_gec_train",
+      "train_rows": 1400,
+      "upstream": "ltg/ask-gec",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "mnli_norwegian",
+      "train_rows": 1400,
+      "upstream": "NbAiLab/mnli-norwegian",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "norwegian_parliament",
+      "train_rows": 900,
+      "upstream": "mteb/NorwegianParliamentClassification",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "norec_sentence",
+      "train_rows": 900,
+      "upstream": "ltg/norec_sentence",
+      "license": "UiO-LTG-NoReC (explicit commercial exemption for trained ML models)"
+    },
+    {
+      "source": "when2call_sft",
+      "train_rows": 900,
+      "upstream": "nvidia/When2Call",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "wiki_grounded_nn",
+      "train_rows": 900,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "norec_document",
+      "train_rows": 900,
+      "upstream": "ltg/norec_document",
+      "license": "UiO-LTG-NoReC (explicit commercial exemption for trained ML models)"
+    },
+    {
+      "source": "massive_nb",
+      "train_rows": 900,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "wiki_grounded_nb",
+      "train_rows": 900,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "norquad_qa",
+      "train_rows": 800,
+      "upstream": "ltg/norquad",
+      "license": "CC0-1.0"
+    },
+    {
+      "source": "nor_mcqa_nn",
+      "train_rows": 772,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "wiki_acc_nb",
+      "train_rows": 720,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "wiki_acc_nn",
+      "train_rows": 720,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "openbookqa_en",
+      "train_rows": 700,
+      "upstream": "allenai/openbookqa",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "boolq",
+      "train_rows": 700,
+      "upstream": "google/boolq",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "lex_case_hold",
+      "train_rows": 700,
+      "upstream": "coastalcph/lex_glue",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "ai2_arc",
+      "train_rows": 700,
+      "upstream": "allenai/ai2_arc",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "source": "squad_v2_answerable",
+      "train_rows": 700,
+      "upstream": "rajpurkar/squad_v2",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "source": "banking77",
+      "train_rows": 700,
+      "upstream": "mteb/banking77",
+      "license": "MIT"
+    },
+    {
+      "source": "lex_ledgar",
+      "train_rows": 700,
+      "upstream": "coastalcph/lex_glue",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "snli",
+      "train_rows": 576,
+      "upstream": "stanfordnlp/snli",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "source": "massive_en",
+      "train_rows": 576,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_da",
+      "train_rows": 576,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_fr",
+      "train_rows": 576,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_sv",
+      "train_rows": 576,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_de",
+      "train_rows": 576,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "dbpedia_14",
+      "train_rows": 575,
+      "upstream": "fancyzhx/dbpedia_14",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "wiki_acc_sv",
+      "train_rows": 450,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "wiki_acc_da",
+      "train_rows": 450,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "norquad_grounded",
+      "train_rows": 400,
+      "upstream": "ltg/norquad",
+      "license": "CC0-1.0"
+    },
+    {
+      "source": "massive_fi",
+      "train_rows": 384,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "wiki_long_nn",
+      "train_rows": 384,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "wiki_long_nb",
+      "train_rows": 384,
+      "upstream": "wikimedia/wikipedia",
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "source": "massive_es",
+      "train_rows": 384,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_pl",
+      "train_rows": 384,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_nl",
+      "train_rows": 384,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "massive_it",
+      "train_rows": 384,
+      "upstream": "AmazonScience/massive",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "nor_mcqa_nb",
+      "train_rows": 347,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_injection_guard_en",
+      "train_rows": 295,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_injection_guard_nb",
+      "train_rows": 256,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "nordic_tool_train_nn",
+      "train_rows": 244,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "nordic_tool_train_sv",
+      "train_rows": 239,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "nordic_tool_train_nb",
+      "train_rows": 228,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "nordic_tool_train_da",
+      "train_rows": 209,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_nb",
+      "train_rows": 205,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "norwegian_courts_legal",
+      "train_rows": 176,
+      "upstream": "mteb/NorwegianCourtsBitextMining",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "source": "ext_tool_minpair_sv",
+      "train_rows": 150,
+      "upstream": "glaiveai/glaive-function-calling-v2 + Qwen/Qwen3-32B",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "ext_tool_minpair_da",
+      "train_rows": 150,
+      "upstream": "glaiveai/glaive-function-calling-v2 + Qwen/Qwen3-32B",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "ext_tool_minpair_nb",
+      "train_rows": 150,
+      "upstream": "glaiveai/glaive-function-calling-v2 + Qwen/Qwen3-32B",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "ext_tool_minpair_nn",
+      "train_rows": 150,
+      "upstream": "glaiveai/glaive-function-calling-v2 + Qwen/Qwen3-32B",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "tool_contrast_da",
+      "train_rows": 148,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "tool_contrast_nn",
+      "train_rows": 147,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "tool_contrast_sv",
+      "train_rows": 146,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "tool_contrast_nb",
+      "train_rows": 140,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "tool_contrast_en",
+      "train_rows": 135,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_injection_guard_da",
+      "train_rows": 123,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_injection_guard_sv",
+      "train_rows": 123,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_es",
+      "train_rows": 122,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_injection_guard_nn",
+      "train_rows": 113,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_de",
+      "train_rows": 109,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_fr",
+      "train_rows": 100,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_sv",
+      "train_rows": 100,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_support_email_choice",
+      "train_rows": 88,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_da",
+      "train_rows": 87,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "synth_eu_nli_nn",
+      "train_rows": 87,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_iot_telemetry_choice",
+      "train_rows": 87,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_logistics_manifest_choice",
+      "train_rows": 78,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_hr_ticket_choice",
+      "train_rows": 75,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_gdpr_audit_choice",
+      "train_rows": 74,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_edu_admin_choice",
+      "train_rows": 74,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_banking_alert_choice",
+      "train_rows": 73,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_refund_dispute_choice",
+      "train_rows": 73,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_contract_clause_choice",
+      "train_rows": 72,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_api_audit_choice",
+      "train_rows": 71,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_triage_note_choice",
+      "train_rows": 71,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_erp_invoice_choice",
+      "train_rows": 69,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_json_payload_choice",
+      "train_rows": 67,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_public_case_note_choice",
+      "train_rows": 56,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_syslog_trace_choice",
+      "train_rows": 48,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_chat_incident_choice",
+      "train_rows": 46,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_banking_alert_noul",
+      "train_rows": 20,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_support_email_noul",
+      "train_rows": 18,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_logistics_manifest_noul",
+      "train_rows": 18,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_contract_clause_score",
+      "train_rows": 17,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_triage_note_score",
+      "train_rows": 17,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_hr_ticket_noul",
+      "train_rows": 16,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_json_payload_noul",
+      "train_rows": 16,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_logistics_manifest_score",
+      "train_rows": 16,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_api_audit_noul",
+      "train_rows": 16,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_support_email_score",
+      "train_rows": 15,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_api_audit_score",
+      "train_rows": 14,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_contract_clause_noul",
+      "train_rows": 14,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_refund_dispute_noul",
+      "train_rows": 14,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_public_case_note_noul",
+      "train_rows": 13,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_erp_invoice_score",
+      "train_rows": 13,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_hr_ticket_score",
+      "train_rows": 12,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_iot_telemetry_noul",
+      "train_rows": 12,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_iot_telemetry_score",
+      "train_rows": 12,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_json_payload_score",
+      "train_rows": 11,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_refund_dispute_score",
+      "train_rows": 11,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_gdpr_audit_noul",
+      "train_rows": 10,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_triage_note_noul",
+      "train_rows": 9,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_gdpr_audit_score",
+      "train_rows": 9,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_banking_alert_score",
+      "train_rows": 9,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_erp_invoice_noul",
+      "train_rows": 8,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_public_case_note_score",
+      "train_rows": 7,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_syslog_trace_noul",
+      "train_rows": 6,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_chat_incident_score",
+      "train_rows": 6,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_edu_admin_noul",
+      "train_rows": 6,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_edu_admin_score",
+      "train_rows": 6,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_chat_incident_noul",
+      "train_rows": 5,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    },
+    {
+      "source": "enterprise_syslog_trace_score",
+      "train_rows": 2,
+      "upstream": "Qwen/Qwen3-32B (synthetic)",
+      "license": "Apache-2.0"
+    }
+  ]
+}
