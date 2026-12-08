@@ -253,9 +253,9 @@ def load_quantized_checkpoint(
         else:
             qmod = W4A16Linear(linear.in_features, linear.out_features, group_size=group_size, has_bias=linear.bias is not None)
         setattr(parent, attr, qmod)
-    backbone = backbone.to_empty(device="cpu")
     sd = load_file(str(ckpt / "quant_backbone.safetensors"), device="cpu")
-    backbone.load_state_dict(sd, strict=True)
+    backbone.load_state_dict(sd, strict=True, assign=True)
+    del sd
     if hasattr(backbone, "rotary_emb"):
         backbone.rotary_emb = type(backbone.rotary_emb)(config=cfg)
     head_payload = torch.load(ckpt / "head.pt", map_location="cpu", weights_only=True)

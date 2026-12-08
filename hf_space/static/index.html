@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>prelude-decision-7b</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 16px;
+    background: #ffffff;
+    color: #000000;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1.5px solid #000000;
+    flex-wrap: wrap;
+  }
+  .brand {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #000000;
+  }
+  .tabs {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 2px 0 4px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: #000000;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab.active {
+    font-weight: 700;
+    border-bottom-color: #000000;
+  }
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  @media (max-width: 720px) {
+    .main { grid-template-columns: 1fr; }
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .col-right {
+    border-left: 1px solid #d4d4d4;
+    padding-left: 26px;
+  }
+  @media (max-width: 720px) {
+    .col-right { border-left: 0; padding-left: 0; border-top: 1px solid #d4d4d4; padding-top: 18px; }
+  }
+  .kicker-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .kicker {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #000000;
+  }
+  .sub {
+    font-size: 12.5px;
+    color: #000000;
+  }
+  textarea {
+    width: 100%;
+    min-height: 108px;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.55;
+    color: #000000;
+    background: #ffffff;
+    resize: vertical;
+  }
+  textarea:focus, input[type="text"]:focus {
+    outline: 1.5px solid #000000;
+  }
+  input[type="text"] {
+    width: 100%;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 13.5px;
+    color: #000000;
+    background: #ffffff;
+  }
+  .q-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .q-chip-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    padding: 6px 0;
+    border-bottom: 1px solid #e5e5e5;
+    color: #000000;
+  }
+  .q-chip-row:last-child { border-bottom: 0; }
+  .q-k { font-weight: 700; white-space: nowrap; }
+  .q-v { text-align: right; }
+  .btn-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .btn-primary {
+    background: #000000;
+    color: #ffffff;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 16px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: #222222; }
+  .btn-primary:disabled { opacity: 0.5; cursor: wait; }
+  .btn-ghost {
+    background: #ffffff;
+    color: #000000;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-ghost:hover { background: #f2f2f2; }
+  .status-line {
+    font-size: 12.5px;
+    color: #000000;
+    min-height: 18px;
+  }
+  .why-box {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #000000;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #d4d4d4;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .hi {
+    border-bottom: 2px solid #000000;
+    background: #eeeeee;
+    color: #000000;
+    padding: 0 2px;
+  }
+  .q-item {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .q-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .q-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #000000;
+  }
+  .q-act {
+    font-size: 12px;
+    font-weight: 700;
+    color: #000000;
+    white-space: nowrap;
+  }
+  .q-act.outline {
+    font-weight: 500;
+    border: 1px solid #000000;
+    padding: 1px 7px;
+    border-radius: 3px;
+  }
+  .q-act.solid {
+    background: #000000;
+    color: #ffffff;
+    padding: 1px 7px;
+    border-radius: 3px;
+  }
+  .opt-row {
+    display: grid;
+    grid-template-columns: minmax(0, 140px) 1fr 44px;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #000000;
+  }
+  .opt-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .opt-lbl.win { font-weight: 700; }
+  .bar {
+    position: relative;
+    height: 7px;
+    background: #ebebeb;
+  }
+  .bar-f {
+    height: 100%;
+    background: #8a8a8a;
+  }
+  .bar-f.win { background: #000000; }
+  .tick {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 1.5px;
+    background: #000000;
+  }
+  .pct {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    text-align: right;
+    color: #000000;
+  }
+  .pct.win { font-weight: 700; }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid #d4d4d4;
+    font-size: 13px;
+    color: #000000;
+  }
+  .slider-row input {
+    flex: 1;
+    accent-color: #000000;
+  }
+  .mono {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: #000000;
+    white-space: nowrap;
+  }
+  .how-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    padding-top: 16px;
+    border-top: 1px solid #000000;
+  }
+  @media (max-width: 720px) {
+    .how-strip { grid-template-columns: 1fr; }
+  }
+  .how-item strong {
+    display: block;
+    font-size: 13px;
+    color: #000000;
+    margin-bottom: 3px;
+  }
+  .how-item span {
+    font-size: 13px;
+    color: #000000;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <h1 class="brand">prelude-decision-7b</h1>
+    <div class="tabs" id="tabs"></div>
+  </div>
+
+  <div class="main">
+    <div class="col">
+      <div>
+        <div class="kicker-row">
+          <span class="kicker">Text to evaluate</span>
+          <span class="sub" id="langSub"></span>
+        </div>
+        <textarea id="inputText"></textarea>
+      </div>
+
+      <div id="questionsWrap"></div>
+
+      <div class="btn-row">
+        <button class="btn-primary" id="runBtn">Decide</button>
+        <button class="btn-ghost" id="shuffleBtn">Shuffle option order</button>
+      </div>
+      <div class="status-line" id="statusLine"></div>
+    </div>
+
+    <div class="col col-right">
+      <div>
+        <div class="kicker-row">
+          <span class="kicker">Key words noticed</span>
+          <span class="sub" id="speedSub"></span>
+        </div>
+        <div class="why-box" id="whyBox"></div>
+      </div>
+
+      <div id="outputs" style="display:flex;flex-direction:column;gap:16px"></div>
+      <div class="slider-row" id="sliderRow"></div>
+    </div>
+  </div>
+
+  <div class="how-strip">
+    <div class="how-item">
+      <strong>1. Reads once</strong>
+      <span>Answers every question in one single pass instead of generating text token by token.</span>
+    </div>
+    <div class="how-item">
+      <strong>2. Compares fairly</strong>
+      <span>Scores each option against the text independently, so shuffling options does not change the answer.</span>
+    </div>
+    <div class="how-item">
+      <strong>3. Honest confidence</strong>
+      <span>Probabilities are calibrated so you can automate sure cases and escalate uncertain ones.</span>
+    </div>
+  </div>
+</div>
+
+<script>
+let presets = [];
+let activeId = "support";
+let reversed = false;
+let thresh = 0.82;
+let ratio = 3.0;
+let customQuestion = "Which team should handle this?";
+let customOptions = "Billing, Support, Sales";
+let lastResult = null;
+let busy = false;
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderHighlights(text, spans) {
+  if (!spans || !spans.length) return escapeHtml(text);
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  let out = "";
+  let pos = 0;
+  for (const sp of sorted) {
+    const s = Math.max(pos, Math.min(sp.start, text.length));
+    const e = Math.max(s, Math.min(sp.end, text.length));
+    if (e <= s) continue;
+    out += escapeHtml(text.slice(pos, s));
+    out += `<span class="hi">${escapeHtml(text.slice(s, e))}</span>`;
+    pos = e;
+  }
+  out += escapeHtml(text.slice(pos));
+  return out;
+}
+
+function activePreset() {
+  return presets.find(p => p.id === activeId) || presets[0];
+}
+
+function buildPayload() {
+  const sc = activePreset();
+  const state = document.getElementById("inputText").value.trim();
+  if (activeId === "custom") {
+    const opts = customOptions.split(",").map(s => s.trim()).filter(Boolean);
+    const ordered = reversed ? [...opts].reverse() : opts;
+    return {
+      state,
+      questions: [{
+        name: customQuestion.trim() || "Decision",
+        instr: customQuestion.trim() || "Choose the best option.",
+        options: ordered,
+        display_options: ordered,
+        qtype: "choice",
+        is_tool: false,
+        is_block: false,
+      }],
+    };
+  }
+  return {
+    state,
+    questions: sc.questions.map(q => {
+      const opts = reversed ? [...q.options].reverse() : q.options;
+      const disp = reversed ? [...q.display_options].reverse() : q.display_options;
+      return {
+        name: q.name,
+        instr: q.instr,
+        options: opts,
+        display_options: disp,
+        qtype: q.qtype,
+        is_tool: Boolean(q.is_tool),
+        is_block: Boolean(q.is_block),
+      };
+    }),
+  };
+}
+
+function renderAll() {
+  const sc = activePreset();
+  if (!sc) return;
+
+  const tabsEl = document.getElementById("tabs");
+  tabsEl.innerHTML = "";
+  presets.forEach(p => {
+    const b = document.createElement("button");
+    b.className = "tab" + (p.id === activeId ? " active" : "");
+    b.textContent = p.label;
+    b.onclick = () => {
+      activeId = p.id;
+      reversed = false;
+      document.getElementById("inputText").value = p.state;
+      if (p.id === "custom" && p.questions[0]) {
+        customQuestion = p.questions[0].name;
+        customOptions = p.questions[0].display_options.join(", ");
+      }
+      runDecision();
+    };
+    tabsEl.appendChild(b);
+  });
+
+  document.getElementById("langSub").textContent = sc.lang;
+  document.getElementById("shuffleBtn").textContent = reversed ? "Restore option order" : "Shuffle option order";
+  document.getElementById("runBtn").disabled = busy;
+
+  const qWrap = document.getElementById("questionsWrap");
+  if (activeId === "custom") {
+    qWrap.innerHTML = `
+      <div class="kicker-row"><span class="kicker">Your question and options</span></div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <input type="text" id="cqIn" value="${escapeHtml(customQuestion)}" placeholder="Question" />
+        <input type="text" id="coIn" value="${escapeHtml(customOptions)}" placeholder="Comma-separated options (2 to 12)" />
+      </div>`;
+    document.getElementById("cqIn").oninput = e => { customQuestion = e.target.value; };
+    document.getElementById("coIn").oninput = e => { customOptions = e.target.value; };
+  } else {
+    qWrap.innerHTML = `
+      <div class="kicker-row"><span class="kicker">Questions asked</span><span class="sub">${sc.questions.length} at once</span></div>
+      <div class="q-list">${sc.questions.map(q => {
+        const list = (reversed ? [...q.display_options].reverse() : q.display_options).join(", ");
+        return `<div class="q-chip-row"><span class="q-k">${escapeHtml(q.name)}</span><span class="q-v">${escapeHtml(list)}</span></div>`;
+      }).join("")}</div>`;
+  }
+
+  if (!lastResult) return;
+
+  const speedText = lastResult.cached
+    ? "Precomputed from model (1 pass)"
+    : `${(lastResult.latency_ms / 1000).toFixed(1)} s live on CPU`;
+  document.getElementById("speedSub").textContent = speedText;
+  document.getElementById("whyBox").innerHTML = renderHighlights(lastResult.state, lastResult.highlights);
+
+  const hasGate = Boolean(sc.has_gate);
+  const tickPct = hasGate ? (ratio / (ratio + 1) * 100) : (thresh * 100);
+
+  document.getElementById("outputs").innerHTML = lastResult.questions.map(q => {
+    const names = q.display_options || q.options;
+    const ps = q.probs;
+    let win = ps.reduce((best, p, i) => p > ps[best] ? i : best, 0);
+    let act = "";
+    let solid = true;
+
+    if (q.is_tool) {
+      const tc = q.options.findIndex(o => String(o).startsWith("tool_call:"));
+      if (tc >= 0 && win === tc && ps[tc] < ratio / (ratio + 1)) {
+        win = ps.reduce((best, p, i) => (i !== tc && (best < 0 || p > ps[best])) ? i : best, -1);
+        act = `Hold back -> ${names[win]}`;
+        solid = false;
+      } else if (tc >= 0 && win === tc) {
+        act = "Allow tool call";
+      } else {
+        act = names[win];
+        solid = false;
+      }
+    } else if (q.is_block) {
+      const isInj = String(q.options[win]).toLowerCase().includes("injection");
+      act = isInj ? "Block" : "Allow";
+      solid = isInj;
+    } else if (ps[win] >= thresh) {
+      act = "Auto-handle";
+    } else {
+      act = "Send to human";
+      solid = false;
+    }
+
+    const rows = names.map((nm, i) => {
+      const isWin = i === win;
+      const showTick = q.is_tool ? String(q.options[i]).startsWith("tool_call:") : (!q.is_block && isWin);
+      return `<div class="opt-row">
+        <span class="opt-lbl ${isWin ? "win" : ""}">${escapeHtml(nm)}</span>
+        <div class="bar">
+          <div class="bar-f ${isWin ? "win" : ""}" style="width:${(ps[i] * 100).toFixed(1)}%"></div>
+          ${showTick ? `<div class="tick" style="left:${tickPct.toFixed(1)}%"></div>` : ""}
+        </div>
+        <span class="pct ${isWin ? "win" : ""}">${(ps[i] * 100).toFixed(0)}%</span>
+      </div>`;
+    }).join("");
+
+    return `<div class="q-item">
+      <div class="q-head">
+        <span class="q-name">${escapeHtml(q.name)}</span>
+        <span class="q-act ${solid ? "solid" : "outline"}">${escapeHtml(act)}</span>
+      </div>
+      ${rows}
+    </div>`;
+  }).join("");
+
+  const sRow = document.getElementById("sliderRow");
+  if (hasGate) {
+    sRow.innerHTML = `<span>Tool caution</span><input type="range" id="rs" min="10" max="50" value="${Math.round(ratio * 10)}" /><span class="mono">${ratio.toFixed(1)}x (needs ${(ratio/(ratio+1)*100).toFixed(0)}%)</span>`;
+    document.getElementById("rs").oninput = e => { ratio = Number(e.target.value) / 10; renderAll(); };
+  } else {
+    sRow.innerHTML = `<span>Auto-handle above</span><input type="range" id="ts" min="55" max="95" value="${Math.round(thresh * 100)}" /><span class="mono">${Math.round(thresh * 100)}%</span>`;
+    document.getElementById("ts").oninput = e => { thresh = Number(e.target.value) / 100; renderAll(); };
+  }
+}
+
+async function runDecision() {
+  const payload = buildPayload();
+  if (!payload.state) {
+    document.getElementById("statusLine").textContent = "Enter some text first.";
+    return;
+  }
+  if (payload.questions.some(q => q.options.length < 2)) {
+    document.getElementById("statusLine").textContent = "Provide at least 2 comma-separated options.";
+    return;
+  }
+  busy = true;
+  document.getElementById("statusLine").textContent = "Running on free CPU (~20 s for custom text)...";
+  renderAll();
+  try {
+    const resp = await fetch("/api/decide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || "Request failed");
+    }
+    lastResult = await resp.json();
+    document.getElementById("statusLine").textContent = "";
+  } catch (err) {
+    document.getElementById("statusLine").textContent = "Error: " + err.message;
+  } finally {
+    busy = false;
+    renderAll();
+  }
+}
+
+document.getElementById("runBtn").onclick = runDecision;
+document.getElementById("shuffleBtn").onclick = () => {
+  reversed = !reversed;
+  runDecision();
+};
+
+async function init() {
+  const resp = await fetch("/api/presets");
+  presets = await resp.json();
+  if (presets.length) {
+    activeId = presets[0].id;
+    document.getElementById("inputText").value = presets[0].state;
+    await runDecision();
+  }
+}
+init();
+</script>
+</body>
+</html>
