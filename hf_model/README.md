@@ -30,12 +30,20 @@ library_name: prelude-decision
 
 Open-weights Norwegian and European single-pass decision model (`v2.2.0`, commercial-clean), built on `openeurollm/prelude-base` (28 layers, `lm_head` removed, 2-layer permutation-equivariant cross-option pointer head).
 
-## What it does
+- **Demo Space:** https://huggingface.co/spaces/philippyt/prelude-decision-7b-demo
+- **Source code:** https://github.com/philippyt/prelude-decision
 
-- Answers multiple classification, yes/no, ordinal, tool-routing, and safety questions in **one forward pass** (no autoregressive token generation).
-- Isolates sibling options in the attention mask so reordering options has near-zero effect (`<= 1.2%` random flips in BF16).
-- Outputs **calibrated probabilities** (`T = 1.1237`) so high-confidence decisions can be automated while uncertain ones route to human review or fallback actions.
-- Runs in `6.37 GiB` VRAM (`W4A16-g64`, fits an 8 GB GPU or 16 GB free CPU container) or `8.20 GiB` VRAM (`FP8`, `322.8 req/s @ c=64` on H100).
+## When to use it
+
+- **Nordic routing when categories keep changing:** Good when you need to sort Norwegian, Danish, or Swedish text into new or changing labels without collecting training data every time, or when you want to answer several questions about the same document in one fast pass (~16 ms).
+- **Automating the easy cases and escalating the hard ones:** The output probabilities are calibrated (`T = 1.1237`, pooled ECE `0.0283`), so you can let software handle high-confidence cases automatically and send uncertain ones to a human.
+- **Fast guardrails in front of an LLM agent:** Useful as a lightweight first check to catch prompt injections or hold back risky tool calls before a larger model acts, while fitting on a single 8 GB GPU (`W4A16-g64`, 6.4 GiB) or running on CPU (`5.6 GiB` RAM).
+
+## When not to use it
+
+- **You already have labeled data for one fixed task:** If you already have labeled tickets or documents for one stable task, a fine-tuned BERT model (like NorBERT or ModernBERT) will be smaller, faster, and better.
+- **Hard reasoning or general English QA:** A regular generative LLM like `Qwen/Qwen3.5-9B` still scores higher on complex reading comprehension and general English benchmarks.
+- **Subjective mood or intensity scales:** On fuzzy ratings like how angry a customer sounds, the model can still confuse a serious problem with an angry tone and be overconfident.
 
 ## Benchmarks (v2.2.0, H100 80GB)
 
@@ -57,7 +65,7 @@ All models use single-scalar temperature calibration on held-out calibration spl
 - **Serving (`H100`, `uvicorn` + `PRELUDE_COMPILE=1`):**
   - `FP8` (`8.20 GiB`, `0.7461` pooled acc / `0.0205` ECE): `60.9 req/s @ c=1 (16.3 ms p50)`, `322.8 req/s @ c=64`.
   - `W4A16-g64` (`6.37 GiB`, `0.7423` pooled acc / `0.0218` ECE): `54.4 req/s @ c=1 (18.3 ms p50)`, `286.0 req/s @ c=64`.
-  - `W4A16-g64` on 2-vCPU CPU: `5.6 GiB` peak RAM, `~20 s` per forward pass.
+  - `W4A16-g64` on 2-vCPU CPU: `5.6 GiB` peak RAM, `~16 to 20 s` per forward pass.
 
 ## Training Data and Licensing
 
@@ -73,8 +81,23 @@ Trained fresh from `openeurollm/prelude-base` (`Apache-2.0`) on `32,410` rows ac
 
 - `w4a16/`: Merged 28-layer W4A16-g64 checkpoint (`6.35 GiB`, runs on 8 GB GPU or 16 GB CPU)
 - `adapter/`: LoRA + cross-option decision head adapter (`272 MiB`, applies on top of `openeurollm/prelude-base`)
+- `wheels/prelude_decision-2.2.0-py3-none-any.whl`: Self-contained Python wheel so you can install directly from this repo
 
-## Usage
+## Install and Usage
+
+Install directly from the wheel in this Hugging Face repo:
+
+```bash
+pip install https://huggingface.co/REPO_ID/resolve/main/wheels/prelude_decision-2.2.0-py3-none-any.whl
+```
+
+Or install from GitHub:
+
+```bash
+pip install git+https://github.com/philippyt/prelude-decision.git
+```
+
+Run a decision:
 
 ```python
 from huggingface_hub import snapshot_download

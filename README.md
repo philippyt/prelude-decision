@@ -1,13 +1,28 @@
 # prelude-decision
 
-Open-weights Norwegian and European System-1 Decision Model built on `openeurollm/prelude-base` (Qwen3 9B dense, 262k vocab, `lm_head` dropped, truncated to 28 layers, Apache-2.0 backbone).
+Open-weights Norwegian and European single-pass decision model (`prelude-decision-7b`, built on `openeurollm/prelude-base`, 28 layers, `lm_head` removed, Apache-2.0).
+
+- **Hugging Face weights:** https://huggingface.co/philippyt/prelude-decision-7b
+- **Interactive demo:** https://huggingface.co/spaces/philippyt/prelude-decision-7b-demo
+
+## When to use it
+
+- **Nordic routing when categories keep changing:** Good when you need to sort Norwegian, Danish, or Swedish text into new or changing labels without collecting training data every time, or when you want to answer several questions about the same document in one fast pass (~16 ms).
+- **Automating the easy cases and escalating the hard ones:** The output probabilities are calibrated, so you can let software handle high-confidence cases automatically and send uncertain ones to a human.
+- **Fast guardrails in front of an LLM agent:** Useful as a lightweight first check to catch prompt injections or hold back risky tool calls before a larger model acts, while fitting on a single 8 GB GPU (`W4A16-g64`, 6.4 GiB).
+
+## When not to use it
+
+- **You already have labeled data for one fixed task:** If you have labeled tickets or documents for a single stable set of categories, a fine-tuned BERT model (such as NorBERT or ModernBERT) will be much smaller, cheaper, and better.
+- **Hard reasoning or general English QA:** A standard generative LLM like `Qwen/Qwen3.5-9B` still scores higher on complex reading and general English benchmarks.
+- **Subjective mood or intensity scales:** On fuzzy ratings like how angry a customer sounds, the model can still confuse a serious problem with an angry tone and be overconfident.
 
 ## Releases
 
 Two adapters are preserved on GitHub Releases (same 28-layer architecture and 2-layer permutation-equivariant cross-option head):
 
-- **`v2.2.0` (commercial-clean, recommended for public release):** Trained fresh on `32,410` rows across `113` verified commercially permissive / explicitly model-commercial sources (`Apache-2.0`, `MIT`, `CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-3.0/4.0`, and UiO/LTG `NoReC` which explicitly exempts trained ML models from its NC clause; raw datasets are not redistributed). Drops all 9 NC, research-only, unspecified-license, and mixed-license datasets (`anli`, `race`, `ag_news`, `norwegian_xsum`, `xnli`, `sst5`, `safe-guard`, `multi_nli`, `cola`) and replaces injection-guard and multilingual NLI data with `Qwen/Qwen3-32B` (`Apache-2.0`) synthetic sets. Full source manifest: `benchmarks/v2.2.0/v22_license_manifest.json`.
-- **`v2.1.0` (research reference, preserved intact):** Trained on the broader `37,961`-row research corpus (`benchmarks/v2.1.0/`).
+- **`v2.2.0` (commercial-clean, published on Hugging Face as `prelude-decision-7b`):** Trained fresh on `32,410` rows across `113` verified commercially permissive or explicitly model-commercial sources (`Apache-2.0`, `MIT`, `CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-3.0/4.0`, and UiO/LTG `NoReC` which explicitly exempts trained ML models from its NC clause; raw datasets are not redistributed). Full source manifest: `benchmarks/v2.2.0/v22_license_manifest.json`.
+- **`v2.1.0` (research reference):** Trained on the broader `37,961`-row research corpus (`benchmarks/v2.1.0/`).
 
 ## Layout
 
@@ -15,11 +30,12 @@ Two adapters are preserved on GitHub Releases (same 28-layer architecture and 2-
 - `prelude_decision/encoder.py`, `head.py`, `model.py`: block-causal option-isolated encoding, 2-layer cross-option pointer head (`dp=512`), per-layer `torch.compile(dynamic=True)`
 - `prelude_decision/lora.py`, `calibration.py`, `attribution.py`: LoRA + sparse control-token adapter, static/LOSO/dynamic calibration, single-pass evidence spans
 - `prelude_decision/quant.py`, `kernels/`: Triton FP8 (`_scaled_mm`) and Hessian W4A16 (`group_size=64`) inference
+- `hf_space/`, `hf_space_static/`, `hf_model/`: Hugging Face Space demos and model card
 - `scripts/`, `benchmarks/v2.2.0/`, `benchmarks/v2.1.0/`: dataset builders, quantization, serving benchmarks, and full JSON reports
 
 ## Benchmark Summary (H100 80GB)
 
-All models below use single-scalar temperature calibration fit on held-out calibration splits (`Qwen/Qwen3.5-9B` `T=1.8509`, `v2.1.0` `T=1.3655` on `cal_ood_v21`; `v2.2.0` `T=1.1237` on clean `cal_ood_v22`). `SIB-200` is excluded from the pooled headline due to likely FLORES-200 pretraining exposure (`Belebele` shares this caveat). Full breakdowns (including `dynamic`, LOSO, and per-source metrics) are in `benchmarks/v2.2.0/` and `benchmarks/v2.1.0/`.
+All models below use single-scalar temperature calibration fit on held-out calibration splits (`Qwen/Qwen3.5-9B` `T=1.8509`, `v2.1.0` `T=1.3655` on `cal_ood_v21`; `v2.2.0` `T=1.1237` on clean `cal_ood_v22`). `SIB-200` is excluded from the pooled headline due to likely FLORES-200 pretraining exposure (`Belebele` shares this caveat). Full breakdowns are in `benchmarks/v2.2.0/` and `benchmarks/v2.1.0/`.
 
 | Suite | N | `Qwen/Qwen3.5-9B` (36L, cal) Acc / ECE | `v2.1.0` (28L, research) Acc / ECE | `v2.2.0` (28L, commercial-clean) Acc / ECE |
 | :--- | ---: | ---: | ---: | ---: |
@@ -40,6 +56,10 @@ All models below use single-scalar temperature calibration fit on held-out calib
   - **W4A16-g64 (`6.37 GiB` VRAM, fits 8 GB GPU, `0.7423` pooled acc / `0.0218` ECE):** `54.4 req/s @ c=1 (18.3 ms p50)` up to `286.0 req/s @ c=64`.
 
 ## Quickstart
+
+```bash
+pip install git+https://github.com/philippyt/prelude-decision.git
+```
 
 ```bash
 python -m prelude_decision.serve --checkpoint runs/v2_2/fp8 --quantized --compile --max-batch-size 32 --max-batch-wait-ms 2.0 --port 8009
