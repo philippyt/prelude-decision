@@ -71,8 +71,32 @@ def publish_space(
     space_id: str,
     model_repo_id: str,
     repo_root: Path,
+    space_sdk: str = "static",
     private: bool = False,
 ) -> str:
+    if space_sdk == "static":
+        api.create_repo(
+            repo_id=space_id,
+            repo_type="space",
+            space_sdk="static",
+            exist_ok=True,
+            private=private,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            stage = Path(td)
+            src = repo_root / "hf_space_static"
+            shutil.copy2(src / "README.md", stage / "README.md")
+            html = (src / "index.html").read_text(encoding="utf-8").replace("MODEL_REPO_ID", model_repo_id)
+            (stage / "index.html").write_text(html, encoding="utf-8")
+            shutil.copy2(repo_root / "hf_space" / "presets.json", stage / "presets.json")
+            api.upload_folder(
+                folder_path=str(stage),
+                repo_id=space_id,
+                repo_type="space",
+                commit_message="Upload static interactive demo space",
+            )
+        return f"https://huggingface.co/spaces/{space_id}"
+
     api.create_repo(
         repo_id=space_id,
         repo_type="space",
@@ -113,6 +137,7 @@ def main() -> None:
     parser.add_argument("--adapter-dir", default="/tmp/preludedec_work/runs/v2_2_ship/best")
     parser.add_argument("--w4a16-dir", default="/tmp/preludedec_work/runs/v2_2_ship/w4a16")
     parser.add_argument("--fp8-dir", default="")
+    parser.add_argument("--space-sdk", default="static", choices=["static", "docker"])
     parser.add_argument("--private", action="store_true")
     parser.add_argument("--skip-model", action="store_true")
     parser.add_argument("--skip-space", action="store_true")
@@ -145,6 +170,7 @@ def main() -> None:
             space_id=space_id,
             model_repo_id=model_id,
             repo_root=root,
+            space_sdk=args.space_sdk,
             private=args.private,
         )
         print("SPACE_URL:", surl, flush=True)

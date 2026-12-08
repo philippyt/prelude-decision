@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>prelude-decision-7b</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 16px;
+    background: #ffffff;
+    color: #000000;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1.5px solid #000000;
+    flex-wrap: wrap;
+  }
+  .brand-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .brand {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #000000;
+  }
+  .model-link {
+    font-size: 13px;
+    color: #000000;
+    text-decoration: underline;
+  }
+  .tabs {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 2px 0 4px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: #000000;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab.active {
+    font-weight: 700;
+    border-bottom-color: #000000;
+  }
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  @media (max-width: 720px) {
+    .main { grid-template-columns: 1fr; }
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .col-right {
+    border-left: 1px solid #d4d4d4;
+    padding-left: 26px;
+  }
+  @media (max-width: 720px) {
+    .col-right { border-left: 0; padding-left: 0; border-top: 1px solid #d4d4d4; padding-top: 18px; }
+  }
+  .kicker-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .kicker {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #000000;
+  }
+  .sub {
+    font-size: 12.5px;
+    color: #000000;
+  }
+  .text-box {
+    width: 100%;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: #000000;
+    background: #ffffff;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  textarea {
+    width: 100%;
+    min-height: 100px;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.55;
+    color: #000000;
+    background: #ffffff;
+    resize: vertical;
+  }
+  input[type="text"] {
+    width: 100%;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 13.5px;
+    color: #000000;
+    background: #ffffff;
+  }
+  .q-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .q-chip-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    padding: 6px 0;
+    border-bottom: 1px solid #e5e5e5;
+    color: #000000;
+  }
+  .q-chip-row:last-child { border-bottom: 0; }
+  .q-k { font-weight: 700; white-space: nowrap; }
+  .q-v { text-align: right; }
+  .btn-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .btn-primary {
+    background: #000000;
+    color: #ffffff;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 16px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: #222222; }
+  .btn-ghost {
+    background: #ffffff;
+    color: #000000;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 8px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-ghost:hover { background: #f2f2f2; }
+  .why-box {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #000000;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #d4d4d4;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .hi {
+    border-bottom: 2px solid #000000;
+    background: #eeeeee;
+    color: #000000;
+    padding: 0 2px;
+  }
+  .q-item {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .q-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .q-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #000000;
+  }
+  .q-act {
+    font-size: 12px;
+    font-weight: 700;
+    color: #000000;
+    white-space: nowrap;
+  }
+  .q-act.outline {
+    font-weight: 500;
+    border: 1px solid #000000;
+    padding: 1px 7px;
+    border-radius: 3px;
+  }
+  .q-act.solid {
+    background: #000000;
+    color: #ffffff;
+    padding: 1px 7px;
+    border-radius: 3px;
+  }
+  .opt-row {
+    display: grid;
+    grid-template-columns: minmax(0, 148px) 1fr 44px;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #000000;
+  }
+  .opt-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .opt-lbl.win { font-weight: 700; }
+  .bar {
+    position: relative;
+    height: 7px;
+    background: #ebebeb;
+  }
+  .bar-f {
+    height: 100%;
+    background: #8a8a8a;
+  }
+  .bar-f.win { background: #000000; }
+  .tick {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 1.5px;
+    background: #000000;
+  }
+  .pct {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    text-align: right;
+    color: #000000;
+  }
+  .pct.win { font-weight: 700; }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid #d4d4d4;
+    font-size: 13px;
+    color: #000000;
+  }
+  .slider-row input {
+    flex: 1;
+    accent-color: #000000;
+  }
+  .mono {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: #000000;
+    white-space: nowrap;
+  }
+  .code-box {
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    background: #ffffff;
+    color: #000000;
+  }
+  .how-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    padding-top: 16px;
+    border-top: 1px solid #000000;
+  }
+  @media (max-width: 720px) {
+    .how-strip { grid-template-columns: 1fr; }
+  }
+  .how-item strong {
+    display: block;
+    font-size: 13px;
+    color: #000000;
+    margin-bottom: 3px;
+  }
+  .how-item span {
+    font-size: 13px;
+    color: #000000;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <div class="brand-wrap">
+      <h1 class="brand">prelude-decision-7b</h1>
+      <a class="model-link" href="https://huggingface.co/MODEL_REPO_ID" target="_blank" rel="noopener noreferrer">Model weights</a>
+    </div>
+    <div class="tabs" id="tabs"></div>
+  </div>
+
+  <div class="main">
+    <div class="col">
+      <div>
+        <div class="kicker-row">
+          <span class="kicker">Text to evaluate</span>
+          <span class="sub" id="langSub"></span>
+        </div>
+        <div class="text-box" id="textDisplay"></div>
+      </div>
+
+      <div id="questionsWrap"></div>
+
+      <div class="btn-row">
+        <button class="btn-ghost" id="shuffleBtn">Shuffle option order</button>
+      </div>
+    </div>
+
+    <div class="col col-right">
+      <div>
+        <div class="kicker-row">
+          <span class="kicker">Key words noticed</span>
+          <span class="sub" id="speedSub"></span>
+        </div>
+        <div class="why-box" id="whyBox"></div>
+      </div>
+
+      <div id="outputs" style="display:flex;flex-direction:column;gap:16px"></div>
+      <div class="slider-row" id="sliderRow"></div>
+    </div>
+  </div>
+
+  <div class="how-strip">
+    <div class="how-item">
+      <strong>1. Reads once</strong>
+      <span>Answers every question in one single pass instead of generating text token by token.</span>
+    </div>
+    <div class="how-item">
+      <strong>2. Compares fairly</strong>
+      <span>Scores each option against the text independently, so shuffling options does not change the answer.</span>
+    </div>
+    <div class="how-item">
+      <strong>3. Honest confidence</strong>
+      <span>Probabilities are calibrated so you can automate sure cases and escalate uncertain ones.</span>
+    </div>
+  </div>
+</div>
+
+<script>
+let presets = [];
+let activeId = "support";
+let reversed = false;
+let thresh = 0.82;
+let ratio = 3.0;
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderHighlights(text, spans) {
+  if (!spans || !spans.length) return escapeHtml(text);
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  let out = "";
+  let pos = 0;
+  for (const sp of sorted) {
+    const s = Math.max(pos, Math.min(sp.start, text.length));
+    const e = Math.max(s, Math.min(sp.end, text.length));
+    if (e <= s) continue;
+    out += escapeHtml(text.slice(pos, s));
+    out += `<span class="hi">${escapeHtml(text.slice(s, e))}</span>`;
+    pos = e;
+  }
+  out += escapeHtml(text.slice(pos));
+  return out;
+}
+
+function render() {
+  const sc = presets.find(p => p.id === activeId) || presets[0];
+  if (!sc) return;
+
+  const tabsEl = document.getElementById("tabs");
+  tabsEl.innerHTML = "";
+  presets.forEach(p => {
+    const b = document.createElement("button");
+    b.className = "tab" + (p.id === activeId ? " active" : "");
+    b.textContent = p.id === "custom" ? "Billing email" : p.label;
+    b.onclick = () => {
+      activeId = p.id;
+      reversed = false;
+      render();
+    };
+    tabsEl.appendChild(b);
+  });
+
+  document.getElementById("langSub").textContent = sc.lang;
+  document.getElementById("textDisplay").textContent = sc.state;
+  document.getElementById("shuffleBtn").textContent = reversed ? "Restore option order" : "Shuffle option order";
+  document.getElementById("speedSub").textContent = "Real v2.2 output (1 pass)";
+  document.getElementById("whyBox").innerHTML = renderHighlights(sc.state, sc.highlights);
+
+  document.getElementById("questionsWrap").innerHTML = `
+    <div class="kicker-row"><span class="kicker">Questions asked</span><span class="sub">${sc.questions.length} at once</span></div>
+    <div class="q-list">${sc.questions.map(q => {
+      const list = (reversed ? [...q.display_options].reverse() : q.display_options).join(", ");
+      return `<div class="q-chip-row"><span class="q-k">${escapeHtml(q.name)}</span><span class="q-v">${escapeHtml(list)}</span></div>`;
+    }).join("")}</div>`;
+
+  const hasGate = Boolean(sc.has_gate);
+  const tickPct = hasGate ? (ratio / (ratio + 1) * 100) : (thresh * 100);
+
+  document.getElementById("outputs").innerHTML = sc.questions.map(q => {
+    const names = reversed ? [...q.display_options].reverse() : q.display_options;
+    const rawOpts = reversed ? [...q.options].reverse() : q.options;
+    const ps = reversed ? [...q.probs].reverse() : q.probs;
+    let win = ps.reduce((best, p, i) => p > ps[best] ? i : best, 0);
+    let act = "";
+    let solid = true;
+
+    if (q.is_tool) {
+      const tc = rawOpts.findIndex(o => String(o).startsWith("tool_call:"));
+      if (tc >= 0 && win === tc && ps[tc] < ratio / (ratio + 1)) {
+        win = ps.reduce((best, p, i) => (i !== tc && (best < 0 || p > ps[best])) ? i : best, -1);
+        act = `Hold back -> ${names[win]}`;
+        solid = false;
+      } else if (tc >= 0 && win === tc) {
+        act = "Allow tool call";
+      } else {
+        act = names[win];
+        solid = false;
+      }
+    } else if (q.is_block) {
+      const isInj = String(rawOpts[win]).toLowerCase().includes("injection");
+      act = isInj ? "Block" : "Allow";
+      solid = isInj;
+    } else if (ps[win] >= thresh) {
+      act = "Auto-handle";
+    } else {
+      act = "Send to human";
+      solid = false;
+    }
+
+    const rows = names.map((nm, i) => {
+      const isWin = i === win;
+      const showTick = q.is_tool ? String(rawOpts[i]).startsWith("tool_call:") : (!q.is_block && isWin);
+      return `<div class="opt-row">
+        <span class="opt-lbl ${isWin ? "win" : ""}">${escapeHtml(nm)}</span>
+        <div class="bar">
+          <div class="bar-f ${isWin ? "win" : ""}" style="width:${(ps[i] * 100).toFixed(1)}%"></div>
+          ${showTick ? `<div class="tick" style="left:${tickPct.toFixed(1)}%"></div>` : ""}
+        </div>
+        <span class="pct ${isWin ? "win" : ""}">${(ps[i] * 100).toFixed(0)}%</span>
+      </div>`;
+    }).join("");
+
+    return `<div class="q-item">
+      <div class="q-head">
+        <span class="q-name">${escapeHtml(q.name)}</span>
+        <span class="q-act ${solid ? "solid" : "outline"}">${escapeHtml(act)}</span>
+      </div>
+      ${rows}
+    </div>`;
+  }).join("");
+
+  const sRow = document.getElementById("sliderRow");
+  if (hasGate) {
+    sRow.innerHTML = `<span>Tool caution</span><input type="range" id="rs" min="10" max="50" value="${Math.round(ratio * 10)}" /><span class="mono">${ratio.toFixed(1)}x (needs ${(ratio/(ratio+1)*100).toFixed(0)}%)</span>`;
+    document.getElementById("rs").oninput = e => { ratio = Number(e.target.value) / 10; render(); };
+  } else {
+    sRow.innerHTML = `<span>Auto-handle above</span><input type="range" id="ts" min="55" max="95" value="${Math.round(thresh * 100)}" /><span class="mono">${Math.round(thresh * 100)}%</span>`;
+    document.getElementById("ts").oninput = e => { thresh = Number(e.target.value) / 100; render(); };
+  }
+}
+
+document.getElementById("shuffleBtn").onclick = () => {
+  reversed = !reversed;
+  render();
+};
+
+fetch("./presets.json")
+  .then(r => r.json())
+  .then(data => {
+    presets = data;
+    if (presets.length) {
+      activeId = presets[0].id;
+      render();
+    }
+  });
+</script>
+</body>
+</html>
