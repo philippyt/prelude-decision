@@ -1,0 +1,24 @@
+{
+  "train_n": 37361,
+  "val_n": 3627,
+  "cal_ood_n": 1985,
+  "select_ood_n": 1164,
+  "train_sources_n": 108,
+  "removed_train_8gram": {},
+  "removed_val_8gram": {},
+  "removed_cal_8gram": {},
+  "train_langs": {
+    "en": 13909,
+    "nb": 11761,
+    "nn": 3344,
+    "sv": 1599,
+    "da": 1567,
+    "fr": 1347,
+    "de": 1338,
+    "es": 960,
+    "it": 384,
+    "nl": 384,
+    "pl": 384,
+    "fi": 384
+  }
+}
