@@ -1,0 +1,299 @@
+[
+  {
+    "dataset": "NbAiLab/mnli-norwegian",
+    "license": [
+      "apache-2.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:apache-2.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "NbAiLab/norwegian-xsum",
+    "license": null,
+    "license_name": null,
+    "tags": [],
+    "flag": "MISSING"
+  },
+  {
+    "dataset": "SetFit/sst5",
+    "license": null,
+    "license_name": null,
+    "tags": [],
+    "flag": "MISSING"
+  },
+  {
+    "dataset": "allenai/ai2_arc",
+    "license": [
+      "cc-by-sa-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "allenai/openbookqa",
+    "license": [
+      "unknown"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:unknown"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "allenai/sciq",
+    "license": [
+      "cc-by-nc-3.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-nc-3.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "aps/super_glue",
+    "license": [
+      "other"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:other"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "cambridgeltl/xcopa",
+    "license": [
+      "cc-by-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "coastalcph/lex_glue",
+    "license": [
+      "cc-by-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "ehovy/race",
+    "license": [
+      "other"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:other"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "facebook/anli",
+    "license": [
+      "cc-by-nc-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-nc-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "facebook/xnli",
+    "license": null,
+    "license_name": null,
+    "tags": [],
+    "flag": "MISSING"
+  },
+  {
+    "dataset": "fancyzhx/ag_news",
+    "license": [
+      "unknown"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:unknown"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "fancyzhx/dbpedia_14",
+    "license": [
+      "cc-by-sa-3.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-3.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "glaiveai/glaive-function-calling-v2",
+    "license": "apache-2.0",
+    "license_name": null,
+    "tags": [
+      "license:apache-2.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "google-research-datasets/paws-x",
+    "license": [
+      "other"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:other"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "google/boolq",
+    "license": [
+      "cc-by-sa-3.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-3.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "ltg/ask-gec",
+    "license": "cc-by-4.0",
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "ltg/norquad",
+    "license": "cc0-1.0",
+    "license_name": null,
+    "tags": [
+      "license:cc0-1.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "mteb/NorwegianCourtsBitextMining",
+    "license": "cc-by-4.0",
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "mteb/NorwegianParliamentClassification",
+    "license": "cc-by-4.0",
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "mteb/banking77",
+    "license": "mit",
+    "license_name": null,
+    "tags": [
+      "license:mit"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "nvidia/When2Call",
+    "license": "cc-by-4.0",
+    "license_name": null,
+    "tags": [
+      "license:cc-by-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "nyu-mll/glue",
+    "license": [
+      "other"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:other"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "nyu-mll/multi_nli",
+    "license": [
+      "cc-by-3.0",
+      "cc-by-sa-3.0",
+      "mit",
+      "other"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-3.0",
+      "license:cc-by-sa-3.0",
+      "license:mit",
+      "license:other"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "rajpurkar/squad_v2",
+    "license": [
+      "cc-by-sa-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "stanfordnlp/snli",
+    "license": [
+      "cc-by-sa-4.0"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-4.0"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "wikimedia/wikipedia",
+    "license": [
+      "cc-by-sa-3.0",
+      "gfdl"
+    ],
+    "license_name": null,
+    "tags": [
+      "license:cc-by-sa-3.0",
+      "license:gfdl"
+    ],
+    "flag": "CHECK"
+  },
+  {
+    "dataset": "xTRam1/safe-guard-prompt-injection",
+    "license": null,
+    "license_name": null,
+    "tags": [],
+    "flag": "MISSING"
+  }
+]
