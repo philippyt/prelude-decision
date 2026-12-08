@@ -28,7 +28,7 @@ library_name: prelude-decision
 
 # prelude-decision-7b
 
-Open-weights Norwegian and European single-pass decision model (`v2.2.0`, commercial-clean), built on `openeurollm/prelude-base` (28 layers, `lm_head` removed, 2-layer permutation-equivariant cross-option pointer head).
+Open-weights Norwegian and European single-pass decision model built on `openeurollm/prelude-base` (28 layers, `lm_head` removed, 2-layer permutation-equivariant cross-option pointer head).
 
 - **Demo Space:** https://huggingface.co/spaces/philippyt/prelude-decision-7b-demo
 - **Source code:** https://github.com/philippyt/prelude-decision
@@ -45,9 +45,9 @@ Open-weights Norwegian and European single-pass decision model (`v2.2.0`, commer
 - **Hard reasoning or general English QA:** A regular generative LLM like `Qwen/Qwen3.5-9B` still scores higher on complex reading comprehension and general English benchmarks.
 - **Subjective mood or intensity scales:** On fuzzy ratings like how angry a customer sounds, the model can still confuse a serious problem with an angry tone and be overconfident.
 
-## Benchmarks (v2.2.0, H100 80GB)
+## Benchmarks (H100 80GB)
 
-All models use single-scalar temperature calibration on held-out calibration splits (`Qwen/Qwen3.5-9B` `T=1.8509`, `prelude-decision-7b` `T=1.1237`). `SIB-200` is excluded from the pooled headline due to likely FLORES-200 pretraining exposure (`Belebele` carries the same caveat).
+Both models use single-scalar temperature calibration on held-out calibration splits (`Qwen/Qwen3.5-9B` `T=1.8509`, `prelude-decision-7b` `T=1.1237`). `SIB-200` is excluded from the pooled headline due to likely FLORES-200 pretraining exposure (`Belebele` carries the same caveat).
 
 | Suite | N | `Qwen/Qwen3.5-9B` (36L, cal) Acc / ECE | `prelude-decision-7b` (28L, cal) Acc / ECE |
 | :--- | ---: | ---: | ---: |
@@ -69,26 +69,26 @@ All models use single-scalar temperature calibration on held-out calibration spl
 
 ## Training Data and Licensing
 
-Trained fresh from `openeurollm/prelude-base` (`Apache-2.0`) on `32,410` rows across `113` verified commercially permissive or explicitly model-commercial sources (`0` 8-gram overlap with all 9 evaluation suites):
+Trained from `openeurollm/prelude-base` (`Apache-2.0`) on `32,410` rows across `113` permissive or model-permissive sources (`0` 8-gram overlap with all 9 evaluation suites):
 
 - **Apache-2.0:** `NbAiLab/mnli-norwegian`, `allenai/openbookqa`, `glaiveai/glaive-function-calling-v2`, synthetic tasks and soft labels from `Qwen/Qwen3-32B`
 - **CC0-1.0 / MIT:** `ltg/norquad`, `mteb/banking77`
 - **CC-BY-4.0:** `ltg/ask-gec`, `mteb/NorwegianParliamentClassification`, `mteb/NorwegianCourtsBitextMining`, `nvidia/When2Call`, `AmazonScience/massive`, `coastalcph/lex_glue`, `cambridgeltl/xcopa` (calibration)
 - **CC-BY-SA-3.0 / 4.0:** `wikimedia/wikipedia`, `allenai/ai2_arc`, `google/boolq`, `rajpurkar/squad_v2`, `stanfordnlp/snli`, `fancyzhx/dbpedia_14`
-- **Explicit ML model exemption:** `ltg/norec_document`, `ltg/norec_sentence` (UiO/LTG explicitly exempts trained ML models from its NC clause; raw datasets are not redistributed)
+- **ML model exemption:** `ltg/norec_document`, `ltg/norec_sentence` (UiO/LTG exempts trained ML models from its NC clause; raw datasets are not redistributed)
 
 ## Files in this Repository
 
 - `w4a16/`: Merged 28-layer W4A16-g64 checkpoint (`6.35 GiB`, runs on 8 GB GPU or 16 GB CPU)
 - `adapter/`: LoRA + cross-option decision head adapter (`272 MiB`, applies on top of `openeurollm/prelude-base`)
-- `wheels/prelude_decision-2.2.0-py3-none-any.whl`: Self-contained Python wheel so you can install directly from this repo
+- `wheels/prelude_decision-1.0.0-py3-none-any.whl`: Self-contained Python wheel for direct installation
 
 ## Install and Usage
 
 Install directly from the wheel in this Hugging Face repo:
 
 ```bash
-pip install https://huggingface.co/REPO_ID/resolve/main/wheels/prelude_decision-2.2.0-py3-none-any.whl
+pip install https://huggingface.co/philippyt/prelude-decision-7b/resolve/main/wheels/prelude_decision-1.0.0-py3-none-any.whl
 ```
 
 Or install from GitHub:
@@ -103,7 +103,7 @@ Run a decision:
 from huggingface_hub import snapshot_download
 from prelude_decision.quant import load_quantized_checkpoint
 
-ckpt = snapshot_download("REPO_ID", allow_patterns=["w4a16/*"])
+ckpt = snapshot_download("philippyt/prelude-decision-7b", allow_patterns=["w4a16/*"])
 model, tok, _ = load_quantized_checkpoint(f"{ckpt}/w4a16", device="cuda")
 
 rec = {
